@@ -22,6 +22,10 @@ dotnet test PcGraph.sln --filter "FullyQualifiedName~RulesTests.ShortensDeviceNa
 - `pack.ps1` builds in Release. It fails with MSB3021 while PcGraph is running from `PcGraph/bin/Release/net48`; the Debug commands above still work.
 - The app requires administrator rights. A terminal that isn't elevated can start it (UAC), but can't click, capture or close its window.
 
+## Releases
+
+Pushing a tag such as `v1.0.0` runs `.github/workflows/release.yml`, which runs `pack.ps1` and publishes the ZIP. The tag must match `<Version>` in `PcGraph.csproj`, so change and commit that first. To test the workflow without releasing, run it by hand: `gh workflow run release.yml`.
+
 ## Architecture
 
 Data flows one way: `Reader` → `Rules` → `MainForm.Post` → `History` → `Graph`.
