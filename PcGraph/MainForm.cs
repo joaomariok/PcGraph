@@ -9,7 +9,9 @@ namespace PcGraph
 {
     internal sealed class MainForm : Form
     {
-        private const float FirstRowExtra = 0.5f;
+        // The graphs scroll if the window is too small for this.
+        private const int MinRowHeight = 150;
+        private const int MinWidthFor3 = 960;
 
         private readonly History history = new History();
         private readonly Settings settings;
@@ -27,31 +29,38 @@ namespace PcGraph
             this.settingsPath = settingsPath;
             this.hasDriver = hasDriver;
             settings = Settings.Load(settingsPath);
-            graphs = Rules.Units.Select(x => new Graph(x) { Dock = DockStyle.Fill, Margin = Padding.Empty }).ToArray();
+            graphs = Card.All.Select(x => new Graph(x) { Dock = DockStyle.Fill, Margin = new Padding(6) }).ToArray();
 
             SuspendLayout();
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
             Text = "PcGraph";
             Font = SystemFonts.MessageBoxFont;
-            BackColor = Color.White;
+            BackColor = Look.Back;
             ClientSize = new Size(1200, 820);
-            MinimumSize = new Size(560, 400);
+            MinimumSize = new Size(800, 480);
             StartPosition = FormStartPosition.CenterScreen;
 
             // Until the first reading arrives.
             UseWaitCursor = true;
 
-            driverButton = new Button { Text = "Install PawnIO", AutoSize = true, Margin = new Padding(12, 3, 3, 3) };
+            driverButton = new Button { Text = "Install PawnIO", AutoSize = true, Padding = new Padding(8, 3, 8, 3), Anchor = AnchorStyles.Left, UseVisualStyleBackColor = true };
             // Explorer opens the browser without administrator rights.
             driverButton.Click += (sender, e) => Process.Start("explorer.exe", "https://pawnio.eu");
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 6, 8, 2) };
-            bar.Controls.AddRange(Enum.GetValues(typeof(Level)).Cast<Level>().Select(NewLevelButton).ToArray());
-            bar.Controls.Add(NewTimeList());
+            var levels = new ChoiceBar("Level");
+            levels.Controls.AddRange(Enum.GetValues(typeof(Level)).Cast<Level>()
+                .Select(x => NewChoice(x.ToString(), x == settings.Level, () => settings.Level = x)).ToArray());
+            var times = new ChoiceBar("Time");
+            times.Controls.AddRange(Settings.Times
+                .Select(x => NewChoice(x + " min", x == settings.Minutes, () => settings.Minutes = x)).ToArray());
+
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16, 9, 0, 3), Font = new Font(Font.FontFamily, 10.5f) };
+            bar.Controls.Add(levels);
+            bar.Controls.Add(times);
             bar.Controls.Add(driverButton);
 
-            grid = new TableLayoutPanel { Dock = DockStyle.Fill };
+            grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 10), AutoScroll = true };
             Controls.Add(grid);
             Controls.Add(bar);
             ResumeLayout(false);
@@ -115,44 +124,18 @@ namespace PcGraph
             base.Dispose(disposing);
         }
 
-        private Control NewLevelButton(Level level)
+        private Control NewChoice(string text, bool isChecked, Action select)
         {
-            var button = new RadioButton
+            var choice = new Choice(text) { Checked = isChecked };
+            choice.CheckedChanged += (sender, e) =>
             {
-                Text = level.ToString(),
-                Appearance = Appearance.Button,
-                AutoSize = true,
-                Margin = new Padding(0, 3, 0, 3),
-                Checked = level == settings.Level
-            };
-            button.CheckedChanged += (sender, e) =>
-            {
-                if (button.Checked)
+                if (choice.Checked)
                 {
-                    settings.Level = level;
+                    select();
                     Apply();
                 }
             };
-            return button;
-        }
-
-        private Control NewTimeList()
-        {
-            var list = new ComboBox
-            {
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                Width = 80,
-                Margin = new Padding(12, 4, 0, 3),
-                AccessibleName = "Time"
-            };
-            list.Items.AddRange(Settings.Times.Select(x => (object)(x + " min")).ToArray());
-            list.SelectedIndex = Array.IndexOf(Settings.Times, settings.Minutes);
-            list.SelectedIndexChanged += (sender, e) =>
-            {
-                settings.Minutes = Settings.Times[list.SelectedIndex];
-                Apply();
-            };
-            return list;
+            return choice;
         }
 
         private void Apply()
@@ -169,14 +152,14 @@ namespace PcGraph
             if (WindowState == FormWindowState.Minimized)
                 return;
 
-            ILookup<string, Line> lines = history.Lines
+            ILookup<Card, Line> lines = history.Lines
                 .Where(x => x.IsShown && x.Level <= settings.Level)
-                .ToLookup(x => x.Unit);
+                .ToLookup(x => x.Card);
 
-            Arrange(graphs.Where(x => lines.Contains(x.Unit)).ToArray(), settings.Level == Level.Full ? 2 : 1);
+            Arrange(graphs.Where(x => lines.Contains(x.Card)).ToArray(), settings.Level == Level.Full && ClientSize.Width >= MinWidthFor3 * DeviceDpi / 96 ? 3 : 2);
 
             foreach (Graph graph in visible)
-                graph.Draw(history, lines[graph.Unit], settings.Minutes);
+                graph.Draw(history, lines[graph.Card], settings.Minutes);
         }
 
         private void Arrange(Graph[] wanted, int wantedColumns)
@@ -187,6 +170,7 @@ namespace PcGraph
             visible = wanted;
             columns = wantedColumns;
             int rows = (visible.Length + columns - 1) / columns;
+            grid.AutoScrollMinSize = new Size(0, rows * MinRowHeight * DeviceDpi / 96);
 
             grid.SuspendLayout();
             grid.Controls.Clear();
@@ -197,18 +181,16 @@ namespace PcGraph
             for (int i = 0; i < columns; i++)
                 grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / columns));
 
-            // The first row has the graph with the most lines, so it gets more space.
-            float share = 100f / (rows + FirstRowExtra);
             for (int i = 0; i < rows; i++)
-                grid.RowStyles.Add(new RowStyle(SizeType.Percent, i == 0 ? share * (1 + FirstRowExtra) : share));
+                grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / rows));
 
             for (int i = 0; i < visible.Length; i++)
             {
+                visible[i].UseSmallText = columns > 2;
                 grid.Controls.Add(visible[i], i % columns, i / columns);
 
-                // The last graph takes the whole row if it is alone there.
-                bool isAlone = i == visible.Length - 1 && i % columns == 0;
-                grid.SetColumnSpan(visible[i], isAlone ? columns : 1);
+                // The last graph takes the rest of the row.
+                grid.SetColumnSpan(visible[i], i == visible.Length - 1 ? columns - i % columns : 1);
             }
 
             grid.ResumeLayout();

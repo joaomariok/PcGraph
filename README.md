@@ -3,7 +3,8 @@
 A small, light Windows app that graphs the most important hardware sensors. Its main purpose is to answer one question: *why is my PC slow?*
 
 - One reading per second, with the last 60 minutes in memory.
-- One graph per unit, all with the same time range: 1, 5, 10, 30 or 60 minutes.
+- One card for each part of the PC, all with the same time range: 1, 5, 10, 30 or 60 minutes.
+- The solid line is the average, and the lighter area above it shows the peaks. At 1 minute, the line shows every reading.
 - Three levels of detail. Changing the level or the time never clears the history.
 
 ## Levels

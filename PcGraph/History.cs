@@ -17,7 +17,8 @@ namespace PcGraph
         {
             Key = first.Key;
             Level = first.Level;
-            Unit = first.Unit;
+            Card = first.Card;
+            Color = first.Color;
             hideZero = first.HideZero;
             values = Enumerable.Repeat(float.NaN, size).ToArray();
         }
@@ -26,14 +27,17 @@ namespace PcGraph
 
         public Level Level { get; }
 
-        public string Unit { get; }
+        public Card Card { get; }
+
+        /// <summary>The preferred slot, or null.</summary>
+        public int? Color { get; }
 
         public string Label { get; set; }
 
         /// <summary>The last value, or NaN.</summary>
         public float Current { get; private set; } = float.NaN;
 
-        /// <summary>Position among the lines of the same unit, which decides the color. -1 until first shown.</summary>
+        /// <summary>Decides the color. Unique among the lines of the same card. -1 until first shown.</summary>
         public int Slot { get; set; } = -1;
 
         /// <summary>False if there is nothing to draw in the whole history.</summary>
@@ -90,10 +94,16 @@ namespace PcGraph
             AddRow(time, readings);
         }
 
-        /// <summary>Replaces the points with the values since a time, plus the one before it so the line reaches the edge.</summary>
-        public void Fill(Line line, double from, List<DataPoint> points)
+        /// <summary>Replaces the points with the values since a time, and a bit before it so the line reaches the edge.</summary>
+        /// <param name="step">Seconds that each point covers, or 0 for one point per reading.</param>
+        public void Fill(Line line, double from, double step, List<DataPoint> averages, List<DataPoint> peaks)
         {
-            points.Clear();
+            averages.Clear();
+            peaks.Clear();
+
+            // Steps start at fixed times, so that the finished points don't change as time passes.
+            if (step > 0)
+                from = (Math.Floor(from / step) - 1) * step;
 
             int length = 0;
             while (length < count)
@@ -103,15 +113,65 @@ namespace PcGraph
                     break;
             }
 
+            double current = 0;
+            double time = 0;
+            double sum = 0;
+            double peak = 0;
+            int readings = 0;
+
+            void AddPoint()
+            {
+                if (readings == 0)
+                    return;
+
+                averages.Add(new DataPoint(time / readings, sum / readings));
+                peaks.Add(new DataPoint(time / readings, peak));
+                time = sum = peak = readings = 0;
+            }
+
             for (int age = length; age > 0; age--)
             {
                 int index = Index(age);
-                points.Add(new DataPoint(times[index], line[index]));
+                float value = line[index];
+                if (float.IsNaN(value))
+                {
+                    AddPoint();
+                    if (averages.Count == 0 || !double.IsNaN(averages[averages.Count - 1].Y))
+                    {
+                        averages.Add(new DataPoint(times[index], double.NaN));
+                        peaks.Add(new DataPoint(times[index], double.NaN));
+                    }
+
+                    continue;
+                }
+
+                double point = step > 0 ? Math.Floor(times[index] / step) : age;
+                if (point != current)
+                    AddPoint();
+
+                current = point;
+                time += times[index];
+                sum += value;
+                peak = Math.Max(peak, value);
+                readings++;
             }
+
+            AddPoint();
         }
 
         // Age 1 is the last row.
         private int Index(int age) => (next - age + Size) % Size;
+
+        private int FreeSlot(Line line)
+        {
+            var used = new HashSet<int>(lines.Where(x => x.Card == line.Card).Select(x => x.Slot));
+            if (line.Color != null && !used.Contains(line.Color.Value))
+                return line.Color.Value;
+
+            // The first two are for the CPU and the GPU, so use them last.
+            int[] order = { 2, 3, 0, 1 };
+            return order.Concat(Enumerable.Range(order.Length, used.Count + 1)).First(x => !used.Contains(x));
+        }
 
         private void AddRow(double time, IReadOnlyCollection<Reading> readings)
         {
@@ -136,7 +196,7 @@ namespace PcGraph
                 lines.Add(new Line(reading, Size) { Label = reading.Label, [next] = reading.Value });
 
             foreach (Line line in lines.Where(x => x.Slot < 0 && x.IsShown))
-                line.Slot = lines.Count(x => x.Unit == line.Unit && x.Slot >= 0);
+                line.Slot = FreeSlot(line);
 
             next = (next + 1) % Size;
             count = Math.Min(count + 1, Size);

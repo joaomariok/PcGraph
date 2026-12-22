@@ -1,10 +1,39 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using LibreHardwareMonitor.Hardware;
 
 namespace PcGraph
 {
+    /// <summary>One graph, with everything about one part of the PC.</summary>
+    internal sealed class Card
+    {
+        public static readonly Card Cpu = new Card("CPU", "%");
+        public static readonly Card Memory = new Card("Memory", "%");
+        public static readonly Card Gpu = new Card("GPU", "%");
+        public static readonly Card Drives = new Card("Drives", "%");
+        public static readonly Card Network = new Card("Network", "Mbit/s");
+        public static readonly Card Temperature = new Card("Temperature", "°C");
+        public static readonly Card DriveTemperature = new Card("Drive temperature", "°C");
+        public static readonly Card Power = new Card("Power", "W");
+        public static readonly Card Clock = new Card("Clock", "MHz");
+        public static readonly Card Fans = new Card("Fans", "RPM");
+
+        // In the order on screen.
+        public static readonly Card[] All = { Cpu, Memory, Gpu, Drives, Network, Temperature, DriveTemperature, Power, Clock, Fans };
+
+        private Card(string name, string unit)
+        {
+            Name = name;
+            Unit = unit;
+        }
+
+        public string Name { get; }
+
+        public string Unit { get; }
+    }
+
     /// <summary>One value of one line at one moment. NaN is a gap.</summary>
     internal sealed class Reading
     {
@@ -13,9 +42,12 @@ namespace PcGraph
 
         public Level Level { get; set; }
 
-        public string Unit { get; set; }
+        public Card Card { get; set; }
 
         public string Label { get; set; }
+
+        /// <summary>The preferred color, or null for any free one.</summary>
+        public int? Color { get; set; }
 
         public float Value { get; set; }
 
@@ -26,35 +58,38 @@ namespace PcGraph
     /// <summary>The sensor table: which library sensors are shown, and how.</summary>
     internal static class Rules
     {
-        // In the order of the graphs on screen.
-        public static readonly string[] Units = { "%", "Mbit/s", "°C", "W", "MHz", "RPM" };
+        // The CPU and the first GPU have the same color on every card.
+        private const int CpuColor = 0;
+        private const int GpuColor = 1;
+        private const int MemoryColor = 3;
 
         private const float BytesToMbit = 8f / 1000 / 1000;
 
         private static readonly Rule[] Table =
         {
-            new Rule(Level.Basic, "CPU", "%", HardwareType.Cpu, SensorType.Load, "CPU Total"),
-            new Rule(Level.Basic, "RAM", "%", HardwareType.Memory, SensorType.Load, "Memory"),
-            new Rule(Level.Basic, "GPU", "%", Gpu, SensorType.Load, "GPU Core", "D3D 3D"),
-            new Rule(Level.Basic, "Drive", "%", HardwareType.Storage, SensorType.Load, "Total Activity"),
-            new Rule(Level.Basic, "Download", "Mbit/s", HardwareType.Network, SensorType.Throughput, "Download Speed") { Scale = BytesToMbit },
-            new Rule(Level.Basic, "Upload", "Mbit/s", HardwareType.Network, SensorType.Throughput, "Upload Speed") { Scale = BytesToMbit },
-            new Rule(Level.Medium, "Busiest core", "%", HardwareType.Cpu, SensorType.Load, "CPU Core Max"),
-            new Rule(Level.Medium, "GPU memory", "%", Gpu, SensorType.Load, "GPU Memory"),
-            new Rule(Level.Medium, "CPU temp", "°C", HardwareType.Cpu, SensorType.Temperature, "CPU Package", "Core (Tctl/Tdie)", "Core (Tdie)", "Core (Tctl)")
+            new Rule(Level.Basic, Card.Cpu, "Use", HardwareType.Cpu, SensorType.Load, "CPU Total") { Color = CpuColor },
+            new Rule(Level.Basic, Card.Memory, "Use", HardwareType.Memory, SensorType.Load, "Memory") { Color = MemoryColor },
+            new Rule(Level.Basic, Card.Gpu, "Use", Gpu, SensorType.Load, "GPU Core", "D3D 3D") { Color = GpuColor },
+            new Rule(Level.Basic, Card.Drives, "Use", HardwareType.Storage, SensorType.Load, "Total Activity"),
+            new Rule(Level.Basic, Card.Network, "Download", HardwareType.Network, SensorType.Throughput, "Download Speed") { Scale = BytesToMbit, Color = CpuColor },
+            new Rule(Level.Basic, Card.Network, "Upload", HardwareType.Network, SensorType.Throughput, "Upload Speed") { Scale = BytesToMbit },
+            new Rule(Level.Medium, Card.Cpu, "Busiest core", HardwareType.Cpu, SensorType.Load, "CPU Core Max") { Suffix = " busiest core" },
+            new Rule(Level.Medium, Card.Gpu, "Memory", Gpu, SensorType.Load, "GPU Memory") { Suffix = " memory" },
+            new Rule(Level.Medium, Card.Temperature, "CPU", HardwareType.Cpu, SensorType.Temperature, "CPU Package", "Core (Tctl/Tdie)", "Core (Tdie)", "Core (Tctl)")
             {
+                Color = CpuColor,
                 HighestOf = name => !name.Contains("Distance to TjMax")
             },
-            new Rule(Level.Medium, "GPU temp", "°C", Gpu, SensorType.Temperature, "GPU Core"),
-            new Rule(Level.Full, "GPU hot spot", "°C", Gpu, SensorType.Temperature, "GPU Hot Spot"),
+            new Rule(Level.Medium, Card.Temperature, "GPU", Gpu, SensorType.Temperature, "GPU Core") { Color = GpuColor },
+            new Rule(Level.Full, Card.Temperature, "GPU hot spot", Gpu, SensorType.Temperature, "GPU Hot Spot") { Suffix = " hot spot" },
             // NVMe drives use the second name. The library reports 0 when it can't read the temperature.
-            new Rule(Level.Full, "Drive temp", "°C", HardwareType.Storage, SensorType.Temperature, "Temperature", "Composite Temperature") { HideZero = true },
+            new Rule(Level.Full, Card.DriveTemperature, "Drive", HardwareType.Storage, SensorType.Temperature, "Temperature", "Composite Temperature") { HideZero = true },
             // The library reports 0 W without the PawnIO driver.
-            new Rule(Level.Full, "CPU power", "W", HardwareType.Cpu, SensorType.Power, "CPU Package", "Package") { HideZero = true },
-            new Rule(Level.Full, "GPU power", "W", Gpu, SensorType.Power, "GPU Package", "GPU Power") { HideZero = true },
+            new Rule(Level.Full, Card.Power, "CPU", HardwareType.Cpu, SensorType.Power, "CPU Package", "Package") { HideZero = true, Color = CpuColor },
+            new Rule(Level.Full, Card.Power, "GPU", Gpu, SensorType.Power, "GPU Package", "GPU Power") { HideZero = true, Color = GpuColor },
             // Leaves out "Bus Speed" and the "Memory", "Fabric" and "Uncore" clocks of AMD processors.
-            new Rule(Level.Full, "CPU clock", "MHz", HardwareType.Cpu, SensorType.Clock) { HighestOf = name => name.Contains("Core") },
-            new Rule(Level.Full, "GPU clock", "MHz", Gpu, SensorType.Clock, "GPU Core")
+            new Rule(Level.Full, Card.Clock, "CPU", HardwareType.Cpu, SensorType.Clock) { HighestOf = name => name.Contains("Core"), Color = CpuColor },
+            new Rule(Level.Full, Card.Clock, "GPU", Gpu, SensorType.Clock, "GPU Core") { Color = GpuColor }
         };
 
         // Stands for the three GPU types. See Kind.
@@ -70,6 +105,7 @@ namespace PcGraph
 
             foreach (Rule rule in Table)
             {
+                IHardware first = hardware.FirstOrDefault(x => Kind(x) == rule.Hardware && IsWanted(x, adapter));
                 foreach (IHardware item in hardware)
                 {
                     if (Kind(item) != rule.Hardware || !ready.Contains(item) || !IsWanted(item, adapter))
@@ -83,10 +119,11 @@ namespace PcGraph
                     string device = rule.Hardware == HardwareType.Network ? "" : item.Identifier.ToString();
                     readings.Add(new Reading
                     {
-                        Key = rule.Label + device,
+                        Key = rule.Card.Name + " " + rule.Label + device,
                         Level = rule.Level,
-                        Unit = rule.Unit,
-                        Label = rule.Label + names[item],
+                        Card = rule.Card,
+                        Label = names[item] == null ? rule.Label : names[item] + rule.Suffix,
+                        Color = item == first ? rule.Color : null,
                         Value = Clean(sensor.Value, rule),
                         HideZero = rule.HideZero
                     });
@@ -104,8 +141,8 @@ namespace PcGraph
                     {
                         Key = sensor.Identifier.ToString(),
                         Level = Level.Full,
-                        Unit = "RPM",
-                        Label = sensor.Name + names[item],
+                        Card = Card.Fans,
+                        Label = names[item] == null ? sensor.Name : sensor.Name + " (" + names[item] + ")",
                         Value = Clean(sensor.Value, null),
                         HideZero = true
                     });
@@ -134,13 +171,13 @@ namespace PcGraph
                 return float.NaN;
 
             float scaled = value.Value * (rule?.Scale ?? 1);
-            return rule?.Unit == "%" ? Math.Max(0, Math.Min(100, scaled)) : scaled;
+            return rule?.Card.Unit == "%" ? Math.Max(0, Math.Min(100, scaled)) : scaled;
         }
 
-        /// <summary>The text added to the labels: empty, unless there is more than one device of the same kind.</summary>
+        /// <summary>A short name of each device, or null unless there is more than one of the same kind.</summary>
         private static Dictionary<IHardware, string> DeviceNames(IList<IHardware> hardware)
         {
-            Dictionary<IHardware, string> names = hardware.ToDictionary(x => x, x => "");
+            Dictionary<IHardware, string> names = hardware.ToDictionary(x => x, x => (string)null);
 
             foreach (IGrouping<HardwareType, IHardware> kind in hardware.GroupBy(Kind))
             {
@@ -148,15 +185,25 @@ namespace PcGraph
                 if (!named || kind.Count() == 1)
                     continue;
 
-                foreach (IGrouping<string, IHardware> same in kind.GroupBy(x => x.Name))
+                foreach (IGrouping<string, IHardware> same in kind.GroupBy(x => kind.Key == HardwareType.Cpu ? "CPU" : ShortName(x.Name)))
                 {
                     int number = 1;
                     foreach (IHardware item in same)
-                        names[item] = " (" + same.Key + (same.Count() > 1 ? " #" + number++ : "") + ")";
+                        names[item] = same.Key + (same.Count() > 1 ? " #" + number++ : "");
                 }
             }
 
             return names;
+        }
+
+        /// <summary>Leaves out the brands and the second half of drive part numbers.</summary>
+        internal static string ShortName(string name)
+        {
+            string text = Regex.Replace(name, @"\((R|TM)\)", "", RegexOptions.IgnoreCase);
+            string brief = Regex.Replace(text, @"\b(NVIDIA|GeForce|AMD|Radeon|Intel|Graphics|WDC|TOSHIBA)(?=\s|$)", "", RegexOptions.IgnoreCase);
+            brief = Regex.Replace(brief, @"(?<=\w{6})-\d[A-Z0-9]{5,6}$", "");
+            brief = Regex.Replace(brief, @"\s+", " ").Trim();
+            return brief.Length > 0 ? brief : text.Trim();
         }
 
         private static HardwareType Kind(IHardware hardware)
@@ -170,11 +217,11 @@ namespace PcGraph
             private readonly SensorType type;
             private readonly string[] sensorNames;
 
-            public Rule(Level level, string label, string unit, HardwareType hardware, SensorType type, params string[] sensorNames)
+            public Rule(Level level, Card card, string label, HardwareType hardware, SensorType type, params string[] sensorNames)
             {
                 Level = level;
+                Card = card;
                 Label = label;
-                Unit = unit;
                 Hardware = hardware;
                 this.type = type;
                 this.sensorNames = sensorNames;
@@ -182,9 +229,15 @@ namespace PcGraph
 
             public Level Level { get; }
 
+            public Card Card { get; }
+
+            /// <summary>The label when there is only one device. Otherwise, it is the device name and the suffix.</summary>
             public string Label { get; }
 
-            public string Unit { get; }
+            public string Suffix { get; set; } = "";
+
+            /// <summary>The color of the first device.</summary>
+            public int? Color { get; set; }
 
             public HardwareType Hardware { get; }
 

@@ -12,6 +12,7 @@ namespace PcGraph.Tests
         private static readonly DateTime Start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
 
         private readonly History history = new History();
+        private List<DataPoint> peaks;
 
         [TestMethod]
         public void Keeps60MinutesAndDropsOlderValues()
@@ -79,9 +80,63 @@ namespace PcGraph.Tests
         }
 
         [TestMethod]
+        public void StepsHaveTheAverageAndThePeak()
+        {
+            float[] values = { 1, 2, 3, 4, 90, 7, 8 };
+            for (int i = 0; i < values.Length; i++)
+                Add(i, New("CPU", values[i]));
+
+            double start = History.ToSeconds(Start);
+            List<DataPoint> averages = Fill("CPU", 60, 5);
+
+            CollectionAssert.AreEqual(new[] { 20, 7.5 }, averages.Select(x => x.Y).ToArray());
+            CollectionAssert.AreEqual(new double[] { 90, 8 }, peaks.Select(x => x.Y).ToArray());
+            CollectionAssert.AreEqual(new[] { start + 2, start + 5.5 }, averages.Select(x => x.X).ToArray());
+        }
+
+        [TestMethod]
+        public void StepsKeepGaps()
+        {
+            Add(0, New("CPU", 1));
+            Add(1, New("CPU", 3));
+            Add(2);
+            Add(3);
+            Add(4, New("CPU", 6));
+
+            CollectionAssert.AreEqual(new[] { 2, double.NaN, 6 }, Fill("CPU", 60, 10).Select(x => x.Y).ToArray());
+            CollectionAssert.AreEqual(new[] { 3, double.NaN, 6 }, peaks.Select(x => x.Y).ToArray());
+        }
+
+        [TestMethod]
+        public void FinishedStepsDoNotChange()
+        {
+            for (int i = 0; i < 100; i++)
+                Add(i, New("CPU", i * i % 17));
+            Dictionary<double, double> before = Fill("CPU", 60, 5).ToDictionary(x => x.X, x => x.Y);
+
+            for (int i = 100; i < 103; i++)
+                Add(i, New("CPU", 50));
+            List<DataPoint> after = Fill("CPU", 60, 5);
+
+            Assert.IsTrue(after[0].X < history.Last - 60);
+            foreach (DataPoint point in after.Where(x => x.X > history.Last - 60 && x.X < History.ToSeconds(Start) + 100))
+                Assert.AreEqual(before[point.X], point.Y);
+        }
+
+        [TestMethod]
+        public void ColorsArePreferredUniqueAndPerCard()
+        {
+            Reading Colored(string key, int color, Card card) => new Reading { Key = key, Label = key, Card = card, Color = color, Value = 1 };
+
+            Add(0, New("A", 1), Colored("B", 1, Card.Cpu), Colored("C", 1, Card.Cpu), New("D", 1), New("E", 1), Colored("F", 1, Card.Power));
+
+            CollectionAssert.AreEqual(new[] { 2, 1, 3, 0, 4, 1 }, history.Lines.Select(x => x.Slot).ToArray());
+        }
+
+        [TestMethod]
         public void HidesLinesThatOnlyRead0()
         {
-            Reading Fan(float value) => new Reading { Key = "Fan", Label = "Fan", Unit = "RPM", Value = value, HideZero = true };
+            Reading Fan(float value) => new Reading { Key = "Fan", Label = "Fan", Card = Card.Fans, Value = value, HideZero = true };
 
             Add(0, Fan(0));
             Assert.IsFalse(Line("Fan").IsShown);
@@ -120,7 +175,7 @@ namespace PcGraph.Tests
 
             Add(1, New("CPU", 1), New("Drive", 1), New("RAM", 1));
 
-            CollectionAssert.AreEqual(new[] { 0, 2, 1 }, history.Lines.Select(x => x.Slot).ToArray());
+            CollectionAssert.AreEqual(new[] { 2, 0, 3 }, history.Lines.Select(x => x.Slot).ToArray());
         }
 
         [TestMethod]
@@ -138,16 +193,17 @@ namespace PcGraph.Tests
             Assert.IsTrue(float.IsNaN(Line("Drive").Current));
         }
 
-        private static Reading New(string key, float value) => new Reading { Key = key, Label = key, Unit = "%", Value = value };
+        private static Reading New(string key, float value) => new Reading { Key = key, Label = key, Card = Card.Cpu, Value = value };
 
         private void Add(double seconds, params Reading[] readings) => history.Add(Start.AddSeconds(seconds), readings);
 
         private Line Line(string key) => history.Lines.Single(x => x.Key == key);
 
-        private List<DataPoint> Fill(string key, int seconds)
+        private List<DataPoint> Fill(string key, int seconds, double step = 0)
         {
             var points = new List<DataPoint>();
-            history.Fill(Line(key), history.Last - seconds, points);
+            peaks = new List<DataPoint>();
+            history.Fill(Line(key), history.Last - seconds, step, points, peaks);
             return points;
         }
     }

@@ -27,16 +27,16 @@ namespace PcGraph.Tests
             using (MainForm form = Open())
             {
                 Add(form, 3);
-                AssertGraphs(form, 1, "%", "Mbit/s");
+                AssertGraphs(form, 2, "CPU", "Network");
 
                 Pick(form, "Medium");
-                AssertGraphs(form, 1, "%", "Mbit/s", "°C");
+                AssertGraphs(form, 2, "CPU", "Network", "Temperature");
 
                 Pick(form, "Full");
-                AssertGraphs(form, 2, "%", "Mbit/s", "°C", "W", "MHz", "RPM");
+                AssertGraphs(form, 3, "CPU", "Network", "Temperature", "Power", "Clock", "Fans");
 
                 Pick(form, "Basic");
-                AssertGraphs(form, 1, "%", "Mbit/s");
+                AssertGraphs(form, 2, "CPU", "Network");
             }
         }
 
@@ -46,10 +46,10 @@ namespace PcGraph.Tests
             using (MainForm form = Open())
             {
                 Pick(form, "Full");
-                AssertGraphs(form, 2);
+                AssertGraphs(form, 3);
 
-                form.Add(time, new List<Reading> { New(Level.Basic, "CPU", "%", 1), New(Level.Full, "CPU clock", "MHz", 1) });
-                AssertGraphs(form, 2, "%", "MHz");
+                form.Add(time, new List<Reading> { New(Level.Basic, "Use", Card.Cpu, 1), New(Level.Full, "CPU", Card.Clock, 1) });
+                AssertGraphs(form, 3, "CPU", "Clock");
             }
         }
 
@@ -62,13 +62,13 @@ namespace PcGraph.Tests
                 foreach (string level in new[] { "Full", "Medium", "Basic", "Full" })
                 {
                     Pick(form, level);
-                    for (int i = 0; i < 5; i++)
-                        TimeList(form).SelectedIndex = i;
+                    foreach (int minutes in Settings.Times)
+                        Pick(form, minutes + " min");
                 }
 
-                // Includes the lines that weren't visible at first.
+                // Includes the lines that weren't visible at first. One point covers 30 seconds.
                 foreach (Graph graph in form.VisibleGraphs)
-                    Assert.IsTrue(graph.Model.Series.Cast<LineSeries>().All(x => x.Points.Count == 120), graph.Unit);
+                    Assert.HasCount(4, Lines(graph).Single().Points, graph.Card.Name);
             }
         }
 
@@ -79,15 +79,14 @@ namespace PcGraph.Tests
             {
                 Add(form, 3);
                 Pick(form, "Full");
-                int[] minutes = { 1, 5, 10, 30, 60 };
-                for (int i = 0; i < minutes.Length; i++)
+                foreach (int minutes in new[] { 1, 5, 10, 30, 60 })
                 {
-                    TimeList(form).SelectedIndex = i;
+                    Pick(form, minutes + " min");
                     foreach (Graph graph in form.VisibleGraphs)
                     {
                         Axis axis = TimeAxis(graph);
                         Assert.AreEqual(form.History.Last, axis.Maximum);
-                        Assert.AreEqual(minutes[i] * 60, axis.Maximum - axis.Minimum);
+                        Assert.AreEqual(minutes * 60, axis.Maximum - axis.Minimum);
                     }
                 }
             }
@@ -101,20 +100,83 @@ namespace PcGraph.Tests
                 Add(form, 3);
                 Axis axis = form.VisibleGraphs[0].Model.Axes.Single(x => x.Position == AxisPosition.Left);
 
-                Assert.AreEqual(0, axis.Minimum);
-                Assert.AreEqual(100, axis.Maximum);
+                // Plus the small space at the edges.
+                Assert.AreEqual(0, axis.Minimum, 50 * Graph.Edge);
+                Assert.AreEqual(100, axis.Maximum, 50 * Graph.Edge);
             }
         }
 
         [STATestMethod]
-        public void LegendHasLabelsAndCurrentValues()
+        public void ShowsLabelsAndCurrentValues()
         {
             using (MainForm form = Open())
             {
-                form.Add(time, new List<Reading> { New(Level.Basic, "CPU", "%", 100), New(Level.Basic, "Download", "Mbit/s", float.NaN), New(Level.Basic, "Upload", "Mbit/s", 12.34f) });
+                Pick(form, "Medium");
+                form.Add(time, new List<Reading>
+                {
+                    New(Level.Basic, "Use", Card.Cpu, 100),
+                    New(Level.Medium, "Busiest core", Card.Cpu, float.NaN),
+                    New(Level.Medium, "CPU", Card.Temperature, 50),
+                    New(Level.Basic, "Upload", Card.Network, 12.34f)
+                });
+                form.Add(time.AddSeconds(1), new List<Reading> { New(Level.Basic, "Use", Card.Cpu, 100), New(Level.Basic, "Upload", Card.Network, 12.34f) });
 
-                Assert.AreEqual("CPU 100 %", form.VisibleGraphs[0].Model.Series.Single().Title);
-                Assert.AreEqual("Upload " + 12.3 + " Mbit/s", form.VisibleGraphs[1].Model.Series.Single().Title);
+                CollectionAssert.AreEqual(
+                    new[] { "Use 100 %", "Upload " + 12.3 + " Mbit/s", "CPU – °C" },
+                    form.VisibleGraphs.Select(x => x.AccessibleDescription).ToArray());
+            }
+        }
+
+        [STATestMethod]
+        public void PeaksStayVisibleInLongTimes()
+        {
+            using (MainForm form = Open())
+            {
+                for (int i = 0; i < 60; i++)
+                    form.Add(time.AddSeconds(i), new List<Reading> { New(Level.Basic, "Download", Card.Network, i == 30 ? 90 : 0) });
+                Graph graph = form.VisibleGraphs.Single();
+
+                foreach (string text in new[] { "5 min", "10 min", "30 min", "60 min" })
+                {
+                    Pick(form, text);
+                    Assert.AreEqual(90, graph.Model.Series.OfType<AreaSeries>().Single().Points.Max(x => x.Y), text);
+                    Assert.IsLessThan(90, Lines(graph).Single().Points.Max(x => x.Y), text);
+                    Assert.IsGreaterThan(90, graph.Model.Axes.Single(x => x.Position == AxisPosition.Left).Maximum, text);
+                }
+
+                Pick(form, "1 min");
+                Assert.IsEmpty(graph.Model.Series.OfType<AreaSeries>().Single().Points);
+                Assert.HasCount(60, Lines(graph).Single().Points);
+            }
+        }
+
+        [TestMethod]
+        [DataRow(0.9, 0.5)]
+        [DataRow(34.8, 20)]
+        [DataRow(95, 50)]
+        [DataRow(1186, 750)]
+        [DataRow(4900, 3000)]
+        [DataRow(1900, 1000)]
+        [DataRow(1950, 1500)]
+        public void AxisEndsAtARoundNumber(double value, double expected)
+        {
+            Assert.AreEqual(expected, Graph.HalfOfTop(value), 1e-9);
+        }
+
+        [STATestMethod]
+        public void SmallWindowsScrollInsteadOfHidingGraphs()
+        {
+            using (MainForm form = Open())
+            {
+                form.Show();
+                Pick(form, "Full");
+                Add(form, 3);
+                form.Size = form.MinimumSize;
+                Add(form, 1);
+
+                Assert.AreEqual(2, form.Columns);
+                foreach (Graph graph in form.VisibleGraphs)
+                    Assert.IsGreaterThan(50, All(graph).Single().Height, graph.Card.Name);
             }
         }
 
@@ -123,17 +185,17 @@ namespace PcGraph.Tests
         {
             using (MainForm form = Open())
             {
-                Assert.IsTrue(LevelButton(form, "Basic").Checked);
-                Assert.AreEqual("10 min", TimeList(form).Text);
+                Assert.IsTrue(Button(form, "Basic").Checked);
+                Assert.IsTrue(Button(form, "10 min").Checked);
 
                 Pick(form, "Full");
-                TimeList(form).SelectedIndex = 4;
+                Pick(form, "60 min");
             }
 
             using (MainForm form = Open())
             {
-                Assert.IsTrue(LevelButton(form, "Full").Checked);
-                Assert.AreEqual("60 min", TimeList(form).Text);
+                Assert.IsTrue(Button(form, "Full").Checked);
+                Assert.IsTrue(Button(form, "60 min").Checked);
             }
         }
 
@@ -173,25 +235,25 @@ namespace PcGraph.Tests
             }
         }
 
-        private static Reading New(Level level, string label, string unit, float value) =>
-            new Reading { Key = label, Level = level, Label = label, Unit = unit, Value = value };
+        private static Reading New(Level level, string label, Card card, float value) =>
+            new Reading { Key = card.Name + label, Level = level, Label = label, Card = card, Value = value };
 
         private static Axis TimeAxis(Graph graph) => graph.Model.Axes.Single(x => x.Position == AxisPosition.Bottom);
 
-        private static void AssertGraphs(MainForm form, int columns, params string[] units)
+        private static void AssertGraphs(MainForm form, int columns, params string[] names)
         {
-            CollectionAssert.AreEqual(units, form.VisibleGraphs.Select(x => x.Unit).ToArray());
+            CollectionAssert.AreEqual(names, form.VisibleGraphs.Select(x => x.Card.Name).ToArray());
             Assert.AreEqual(columns, form.Columns);
         }
 
         private static IEnumerable<Control> All(Control parent) =>
             parent.Controls.Cast<Control>().SelectMany(x => new[] { x }.Concat(All(x)));
 
-        private static RadioButton LevelButton(Control form, string level) => All(form).OfType<RadioButton>().Single(x => x.Text == level);
+        private static RadioButton Button(Control form, string text) => All(form).OfType<RadioButton>().Single(x => x.Text == text);
 
-        private static ComboBox TimeList(Control form) => All(form).OfType<ComboBox>().Single();
+        private static IEnumerable<LineSeries> Lines(Graph graph) => graph.Model.Series.OfType<LineSeries>().Where(x => !(x is AreaSeries));
 
-        private static void Pick(Control form, string level) => LevelButton(form, level).Checked = true;
+        private static void Pick(Control form, string text) => Button(form, text).Checked = true;
 
         private MainForm Open() => new MainForm(path, true);
 
@@ -201,12 +263,12 @@ namespace PcGraph.Tests
             {
                 form.Add(time, new List<Reading>
                 {
-                    New(Level.Basic, "CPU", "%", 10),
-                    New(Level.Basic, "Download", "Mbit/s", 1),
-                    New(Level.Medium, "CPU temp", "°C", 50),
-                    New(Level.Full, "CPU power", "W", 60),
-                    New(Level.Full, "CPU clock", "MHz", 4000),
-                    New(Level.Full, "Fan #1", "RPM", 900)
+                    New(Level.Basic, "Use", Card.Cpu, 10),
+                    New(Level.Basic, "Download", Card.Network, 1),
+                    New(Level.Medium, "CPU", Card.Temperature, 50),
+                    New(Level.Full, "CPU", Card.Power, 60),
+                    New(Level.Full, "CPU", Card.Clock, 4000),
+                    New(Level.Full, "Fan #1", Card.Fans, 900)
                 });
                 time = time.AddSeconds(1);
             }

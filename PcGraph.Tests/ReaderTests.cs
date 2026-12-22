@@ -21,7 +21,7 @@ namespace PcGraph.Tests
             Assert.AreEqual(3, Read(disk).Single().Value);
 
             var plugged = new FakeHardware(HardwareType.Storage, "B").With(SensorType.Load, "Total Activity", 99.99f);
-            Assert.AreEqual("Drive (A)", Read(disk, plugged).Single().Label);
+            Assert.AreEqual("A", Read(disk, plugged).Single().Label);
             Assert.HasCount(2, Read(disk, plugged));
         }
 
@@ -47,7 +47,7 @@ namespace PcGraph.Tests
             Assert.HasCount(2, Read(bad, good));
 
             bad.Fails = true;
-            Assert.AreEqual("CPU", Read(bad, good).Single().Label);
+            Assert.AreEqual("Use", Read(bad, good).Single().Label);
 
             bad.Fails = false;
             Assert.HasCount(2, Read(bad, good));

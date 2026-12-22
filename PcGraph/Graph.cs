@@ -2,61 +2,57 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Windows.Forms;
 using OxyPlot;
 using OxyPlot.Axes;
-using OxyPlot.Legends;
 using OxyPlot.Series;
 using OxyPlot.WindowsForms;
 
 namespace PcGraph
 {
-    /// <summary>The graph of one unit.</summary>
-    internal sealed class Graph : PlotView
+    /// <summary>A card with its name, the current values and the graph.</summary>
+    internal sealed class Graph : Control
     {
-        private const double FontSize = 11.25;
-        private const double LineWidth = 1.5;
-        private const double LeftMargin = 58;
+        public const double Edge = 0.04;
 
-        // As wide as a digit.
-        private const char FigureSpace = (char)0x2007;
+        private const double LineWidth = 2.5;
+        private const TextFormatFlags TextFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
 
-        private static readonly OxyColor TextColor = OxyColor.FromRgb(0x40, 0x40, 0x40);
-        private static readonly OxyColor GridColor = OxyColor.FromRgb(0xE6, 0xE6, 0xE6);
-
-        // In an order that keeps neighbors distinguishable for color blind people.
+        // Every pair is distinguishable for color blind people. See Rules for the fixed ones.
         private static readonly OxyColor[] Colors =
         {
-            OxyColor.FromRgb(0x25, 0x7D, 0xE0),
-            OxyColor.FromRgb(0xF4, 0x72, 0x30),
-            OxyColor.FromRgb(0x00, 0xB8, 0x94),
-            OxyColor.FromRgb(0xF2, 0xA6, 0x00),
-            OxyColor.FromRgb(0xEE, 0x7F, 0xAC),
-            OxyColor.FromRgb(0x00, 0x8A, 0x17),
-            OxyColor.FromRgb(0x6A, 0x4C, 0xE2),
-            OxyColor.FromRgb(0xEC, 0x46, 0x47)
+            OxyColor.FromRgb(0x23, 0x66, 0xE9),
+            OxyColor.FromRgb(0x0F, 0xA0, 0x5C),
+            OxyColor.FromRgb(0xF1, 0x5B, 0x00),
+            OxyColor.FromRgb(0xB1, 0x39, 0xAB)
         };
 
         // After the last color, start again with another line style.
         private static readonly LineStyle[] Styles = { LineStyle.Solid, LineStyle.Dash, LineStyle.Dot };
 
-        private readonly Dictionary<Line, LineSeries> series = new Dictionary<Line, LineSeries>();
-        private readonly PlotModel model;
-        private readonly Legend legend;
+        private static readonly OxyColor GridColor = OxyColor.FromRgb(0xE3, 0xE8, 0xEE);
+
+        private readonly Dictionary<Line, LineSeries> averages = new Dictionary<Line, LineSeries>();
+        private readonly Dictionary<Line, AreaSeries> peaks = new Dictionary<Line, AreaSeries>();
+        private readonly PlotView plot;
         private readonly LinearAxis timeAxis;
         private readonly LinearAxis valueAxis;
+        private readonly List<Item> items = new List<Item>();
         private string timeFormat = "HH:mm";
+        private int minutes = 10;
         private int dpi;
+        private bool isSmall;
+        private Font titleFont;
+        private Font labelFont;
+        private Font valueFont;
 
-        public Graph(string unit)
+        public Graph(Card card)
         {
-            Unit = unit;
-            BackColor = Color.White;
-            AccessibleName = unit;
-
-            // No zoom or pan: the time list sets the range.
-            var controller = new PlotController();
-            controller.UnbindAll();
-            Controller = controller;
+            Card = card;
+            BackColor = Look.Back;
+            AccessibleName = card.Name;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
 
             timeAxis = new LinearAxis
             {
@@ -66,80 +62,131 @@ namespace PcGraph
             valueAxis = new LinearAxis
             {
                 Position = AxisPosition.Left,
-                Title = unit,
-                Minimum = 0,
-                Maximum = MinTop(unit)
+                MajorGridlineStyle = LineStyle.Solid,
+                MajorGridlineColor = GridColor
             };
-            if (unit == "%")
-                valueAxis.MajorStep = 25;
 
+            Model = new PlotModel { DefaultFont = "Segoe UI", PlotAreaBorderThickness = new OxyThickness(0) };
             foreach (LinearAxis axis in new[] { timeAxis, valueAxis })
             {
-                axis.MajorGridlineStyle = LineStyle.Solid;
-                axis.MajorGridlineColor = GridColor;
-                axis.TickStyle = TickStyle.None;
-                axis.TextColor = TextColor;
-                axis.TitleColor = TextColor;
+                axis.TickStyle = OxyPlot.Axes.TickStyle.None;
+                axis.TextColor = OxyColor.FromRgb(Look.SoftText.R, Look.SoftText.G, Look.SoftText.B);
+                Model.Axes.Add(axis);
             }
 
-            legend = new Legend
-            {
-                LegendPlacement = LegendPlacement.Outside,
-                LegendPosition = LegendPosition.TopLeft,
-                LegendOrientation = LegendOrientation.Horizontal,
-                LegendTextColor = TextColor
-            };
-
-            model = new PlotModel { DefaultFont = "Segoe UI", PlotAreaBorderColor = GridColor };
-            model.Axes.Add(timeAxis);
-            model.Axes.Add(valueAxis);
-            model.Legends.Add(legend);
-            Model = model;
+            // No zoom or pan: the time buttons set the range.
+            var controller = new PlotController();
+            controller.UnbindAll();
+            plot = new PlotView { BackColor = Color.White, Controller = controller, TabStop = false, Model = Model };
+            Controls.Add(plot);
         }
 
-        public string Unit { get; }
+        public Card Card { get; }
 
-        /// <summary>Text of a value with a fixed width, so that the legend doesn't move.</summary>
-        public static string Format(float value, string unit)
+        public bool UseSmallText { get; set; }
+
+        internal PlotModel Model { get; }
+
+        public static string Format(float value, string unit) =>
+            (float.IsNaN(value) ? "–" : value.ToString(unit == "Mbit/s" ? "0.0" : "0")) + " " + unit;
+
+        /// <summary>Half of a round number that fits a value. The axis has labels at 0, this and twice this.</summary>
+        public static double HalfOfTop(double value)
         {
-            string text = float.IsNaN(value) ? "–" : value.ToString(unit == "Mbit/s" ? "0.0" : "0");
-            int width = unit == "MHz" || unit == "RPM" || unit == "Mbit/s" ? 4 : 3;
-            return text.PadLeft(width, FigureSpace) + " " + unit;
+            double half = value * 1.05 / 2;
+            double power = Math.Pow(10, Math.Floor(Math.Log10(half)));
+            foreach (double digit in new[] { 1, 1.5, 2, 3, 4, 5, 7.5 })
+            {
+                if (digit * power >= half)
+                    return digit * power;
+            }
+
+            return 10 * power;
         }
+
+        /// <summary>Seconds that each point covers, so that long times don't become a blur.</summary>
+        public static int Step(int minutes) => minutes == 1 ? 0 : minutes / 2;
 
         public void Draw(History history, IEnumerable<Line> lines, int minutes)
         {
-            if (dpi != DeviceDpi)
-                ApplyDpi();
-
+            this.minutes = minutes;
             timeAxis.Maximum = history.Last;
             timeAxis.Minimum = history.Last - minutes * 60;
-            timeAxis.MajorStep = minutes * 60 / (minutes == 5 || minutes == 10 ? 5 : 6);
             timeFormat = minutes == 1 ? "HH:mm:ss" : "HH:mm";
 
-            double top = MinTop(Unit) / 1.1;
-            model.Series.Clear();
+            double top = MinTop(Card.Unit);
+            Model.Series.Clear();
+            items.Clear();
             foreach (Line line in lines)
             {
-                if (!series.TryGetValue(line, out LineSeries item))
+                if (!averages.TryGetValue(line, out LineSeries average))
                 {
-                    item = NewSeries(line.Slot);
-                    series.Add(line, item);
+                    OxyColor color = Colors[line.Slot % Colors.Length];
+                    average = new LineSeries { Color = color, LineStyle = Styles[line.Slot / Colors.Length % Styles.Length], LineJoin = LineJoin.Round };
+                    averages.Add(line, average);
+                    peaks.Add(line, new AreaSeries { Color = OxyColor.FromAColor(150, color), Color2 = OxyColors.Transparent, Fill = OxyColor.FromAColor(70, color) });
                 }
 
-                item.Title = line.Label + " " + Format(line.Current, Unit);
-                history.Fill(line, timeAxis.Minimum, item.Points);
-                foreach (DataPoint point in item.Points)
+                AreaSeries peak = peaks[line];
+                history.Fill(line, timeAxis.Minimum, Step(minutes), average.Points, peak.Points);
+                foreach (DataPoint point in peak.Points)
                 {
                     if (point.Y > top)
                         top = point.Y;
                 }
 
-                model.Series.Add(item);
+                peak.Points2.Clear();
+                if (Step(minutes) > 0)
+                    peak.Points2.AddRange(average.Points);
+                else
+                    peak.Points.Clear();
+
+                // The areas go behind all the lines.
+                Model.Series.Insert(items.Count, peak);
+                Model.Series.Add(average);
+                items.Add(new Item { Line = line, Value = Format(line.Current, Card.Unit) });
             }
 
-            valueAxis.Maximum = Unit == "%" ? 100 : top * 1.1;
-            InvalidatePlot(true);
+            double half = Card.Unit == "%" ? 50 : HalfOfTop(top);
+            valueAxis.MajorStep = half;
+            // A bit more on both sides, so that lines at the limits aren't cut in half.
+            valueAxis.Minimum = -half * Edge;
+            valueAxis.Maximum = half * (2 + Edge);
+            AccessibleDescription = string.Join(", ", items.Select(x => x.Line.Label + " " + x.Value));
+
+            Arrange();
+            plot.InvalidatePlot(true);
+            Invalidate();
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (plot != null)
+                Arrange();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Look.Round(e.Graphics, ClientRectangle, Scale(10), Color.White, Look.Border);
+            if (titleFont == null)
+                return;
+
+            TextRenderer.DrawText(e.Graphics, Card.Name, titleFont, new Point(Scale(14), Scale(9)), Look.Text, TextFlags);
+            foreach (Item item in items)
+            {
+                PaintMark(e.Graphics, item);
+                TextRenderer.DrawText(e.Graphics, item.Line.Label, labelFont, item.LabelArea, Look.SoftText, TextFlags);
+                TextRenderer.DrawText(e.Graphics, item.Value, valueFont, item.ValueArea, Look.Text, TextFlags);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                DisposeFonts();
+
+            base.Dispose(disposing);
         }
 
         // Keeps small changes from looking like peaks.
@@ -147,49 +194,137 @@ namespace PcGraph
         {
             switch (unit)
             {
-                case "%":
                 case "°C":
-                    return 100;
+                    return 95;
                 case "Mbit/s":
-                    return 1;
+                    return 0.9;
                 case "W":
-                    return 10;
+                    return 9;
                 default:
-                    return 1000;
+                    return 900;
             }
         }
 
-        private LineSeries NewSeries(int slot)
+        private static string Widest(string unit)
         {
-            return new LineSeries
+            switch (unit)
             {
-                Color = Colors[slot % Colors.Length],
-                LineStyle = Styles[slot / Colors.Length % Styles.Length],
-                StrokeThickness = LineWidth * dpi / 96,
-                Decimator = Decimator.Decimate
-            };
+                case "MHz":
+                case "RPM":
+                    return Format(1000, unit);
+                default:
+                    return Format(100, unit);
+            }
         }
 
-        private void ApplyDpi()
+        private static int TextWidth(string text, Font font) => TextRenderer.MeasureText(text, font, Size.Empty, TextFlags & ~TextFormatFlags.EndEllipsis).Width + 1;
+
+        private static int Ascent(Font font) =>
+            (int)Math.Round(font.Size * font.FontFamily.GetCellAscent(font.Style) / font.FontFamily.GetEmHeight(font.Style));
+
+        private int Scale(double size) => (int)Math.Round(size * DeviceDpi / 96);
+
+        /// <summary>Places the values, in as many rows as they need, and the graph below.</summary>
+        private void Arrange()
         {
-            dpi = DeviceDpi;
-            double scale = dpi / 96.0;
+            ApplySize();
 
-            // OxyPlot sets fonts in points, which already follow the DPI of the graphics object.
-            using (Graphics graphics = CreateGraphics())
-                model.DefaultFontSize = FontSize * dpi / graphics.DpiY;
+            int left = Scale(14);
+            int right = Math.Max(left, ClientSize.Width - left);
+            int gap = Scale(6);
+            int mark = Scale(12);
+            int widest = TextWidth(Widest(Card.Unit), valueFont);
+            int x = left;
+            int y = Scale(9) + titleFont.Height + Scale(1);
+            foreach (Item item in items)
+            {
+                // The values have a fixed width, so that the next ones don't move.
+                int value = Math.Max(widest, TextWidth(item.Value, valueFont));
+                int label = TextWidth(item.Line.Label, labelFont);
+                if (x > left && x + mark + gap + label + gap + value > right)
+                {
+                    x = left;
+                    y += valueFont.Height;
+                }
 
-            // Fixed side margins, so that the graphs line up.
-            model.Padding = new OxyThickness(8 * scale, 4 * scale, 28 * scale, 4 * scale);
-            model.PlotMargins = new OxyThickness(LeftMargin * scale, double.NaN, 0, double.NaN);
-            legend.LegendPadding = 0;
-            legend.LegendMargin = 4 * scale;
-            legend.LegendSymbolLength = 16 * scale;
-            legend.LegendItemSpacing = 16 * scale;
-            valueAxis.IntervalLength = 40 * scale;
+                label = Math.Max(0, Math.Min(label, right - x - mark - gap - gap - value));
+                int baseline = y + Ascent(valueFont);
+                item.Mark = new Rectangle(x, baseline - mark + Scale(1), mark, mark);
+                item.LabelArea = new Rectangle(x + mark + gap, baseline - Ascent(labelFont), label, labelFont.Height);
+                item.ValueArea = new Rectangle(item.LabelArea.Right + gap, y, value, valueFont.Height);
+                x = item.ValueArea.Right + Scale(12);
+            }
 
-            foreach (LineSeries item in series.Values)
-                item.StrokeThickness = LineWidth * scale;
+            y += valueFont.Height + Scale(2);
+            plot.Bounds = new Rectangle(Scale(8), y, Math.Max(0, ClientSize.Width - Scale(16)), Math.Max(0, ClientSize.Height - y - Scale(5)));
+
+            // Fewer time labels if they don't fit.
+            int parts = minutes == 5 || minutes == 10 ? 5 : 6;
+            timeAxis.MajorStep = minutes * 60 / (plot.Width < Scale(minutes == 1 ? 480 : 320) ? parts / 2.0 : parts);
+        }
+
+        private void PaintMark(Graphics graphics, Item item)
+        {
+            // In as many pieces as the line style: one if solid, two if dashed, three if dotted.
+            OxyColor color = Colors[item.Line.Slot % Colors.Length];
+            int pieces = item.Line.Slot / Colors.Length % Styles.Length + 1;
+            int gap = Scale(2);
+            int width = (item.Mark.Width - gap * (pieces - 1)) / pieces;
+            using (var brush = new SolidBrush(Color.FromArgb(color.R, color.G, color.B)))
+            {
+                for (int i = 0; i < pieces; i++)
+                    graphics.FillRectangle(brush, item.Mark.X + i * (width + gap), item.Mark.Y, width, item.Mark.Height);
+            }
+        }
+
+        private void ApplySize()
+        {
+            bool small = UseSmallText || ClientSize.Width < Scale(480);
+            if (dpi != DeviceDpi || isSmall != small)
+            {
+                dpi = DeviceDpi;
+                isSmall = small;
+
+                DisposeFonts();
+                titleFont = NewFont(16, FontStyle.Bold);
+                labelFont = NewFont(small ? 12 : 13, FontStyle.Regular);
+                valueFont = NewFont(small ? 16 : 20, FontStyle.Bold);
+
+                // OxyPlot sets fonts in points, which already follow the DPI of the graphics object.
+                using (Graphics graphics = CreateGraphics())
+                    Model.DefaultFontSize = 12.0 * dpi / graphics.DpiY;
+
+                // Fixed side margins, so that the graphs line up.
+                Model.Padding = new OxyThickness(0, 0, Scale(12), 0);
+                Model.PlotMargins = new OxyThickness(Scale(40), double.NaN, 0, double.NaN);
+            }
+
+            foreach (LineSeries item in averages.Values)
+                item.StrokeThickness = LineWidth * dpi / 96;
+            foreach (AreaSeries item in peaks.Values)
+                item.StrokeThickness = dpi / 96.0;
+        }
+
+        private Font NewFont(int size, FontStyle style) => new Font("Segoe UI", Scale(size), style, GraphicsUnit.Pixel);
+
+        private void DisposeFonts()
+        {
+            titleFont?.Dispose();
+            labelFont?.Dispose();
+            valueFont?.Dispose();
+        }
+
+        private sealed class Item
+        {
+            public Line Line { get; set; }
+
+            public string Value { get; set; }
+
+            public Rectangle Mark { get; set; }
+
+            public Rectangle LabelArea { get; set; }
+
+            public Rectangle ValueArea { get; set; }
         }
     }
 }

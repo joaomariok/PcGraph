@@ -43,28 +43,28 @@ namespace PcGraph.Tests
             };
 
             string[] actual = Read(nic.Identifier.ToString(), hardware)
-                .Select(x => $"{x.Level} {x.Label} {x.Value} {x.Unit}")
+                .Select(x => $"{x.Level} {x.Card.Name}: {x.Label} {x.Value} {x.Card.Unit}")
                 .ToArray();
 
             CollectionAssert.AreEqual(new[]
             {
-                "Basic CPU 10 %",
-                "Basic RAM 60 %",
-                "Basic GPU 30 %",
-                "Basic Drive 5 %",
-                "Basic Download 8 Mbit/s",
-                "Basic Upload 1 Mbit/s",
-                "Medium Busiest core 20 %",
-                "Medium GPU memory 40 %",
-                "Medium CPU temp 50 °C",
-                "Medium GPU temp 55 °C",
-                "Full GPU hot spot 65 °C",
-                "Full Drive temp 35 °C",
-                "Full CPU power 65 W",
-                "Full GPU power 100 W",
-                "Full CPU clock 4500 MHz",
-                "Full GPU clock 1800 MHz",
-                "Full Fan #1 900 RPM"
+                "Basic CPU: Use 10 %",
+                "Basic Memory: Use 60 %",
+                "Basic GPU: Use 30 %",
+                "Basic Drives: Use 5 %",
+                "Basic Network: Download 8 Mbit/s",
+                "Basic Network: Upload 1 Mbit/s",
+                "Medium CPU: Busiest core 20 %",
+                "Medium GPU: Memory 40 %",
+                "Medium Temperature: CPU 50 °C",
+                "Medium Temperature: GPU 55 °C",
+                "Full Temperature: GPU hot spot 65 °C",
+                "Full Drive temperature: Drive 35 °C",
+                "Full Power: CPU 65 W",
+                "Full Power: GPU 100 W",
+                "Full Clock: CPU 4500 MHz",
+                "Full Clock: GPU 1800 MHz",
+                "Full Fans: Fan #1 900 RPM"
             }, actual);
         }
 
@@ -83,8 +83,8 @@ namespace PcGraph.Tests
 
             List<Reading> readings = Read(null, gpu);
 
-            Assert.AreEqual(12, Find(readings, "GPU").Value);
-            Assert.AreEqual(3, Find(readings, "GPU power").Value);
+            Assert.AreEqual(12, Find(readings, Card.Gpu).Value);
+            Assert.AreEqual(3, Find(readings, Card.Power).Value);
         }
 
         [TestMethod]
@@ -98,7 +98,7 @@ namespace PcGraph.Tests
             foreach (string name in order.Reverse().TakeWhile(x => x != expected).Concat(new[] { expected }))
                 cpu.With(SensorType.Temperature, name, name == expected ? 50 : 70);
 
-            Assert.AreEqual(50, Find(Read(null, cpu), "CPU temp").Value);
+            Assert.AreEqual(50, Find(Read(null, cpu), Card.Temperature).Value);
         }
 
         [TestMethod]
@@ -109,7 +109,7 @@ namespace PcGraph.Tests
                 .With(SensorType.Temperature, "Core #2", 44)
                 .With(SensorType.Temperature, "Core #2 Distance to TjMax", 56);
 
-            Assert.AreEqual(44, Find(Read(null, cpu), "CPU temp").Value);
+            Assert.AreEqual(44, Find(Read(null, cpu), Card.Temperature).Value);
         }
 
         [TestMethod]
@@ -125,8 +125,8 @@ namespace PcGraph.Tests
 
             List<Reading> readings = Read(null, cpu);
 
-            Assert.AreEqual(88, Find(readings, "CPU power").Value);
-            Assert.AreEqual(2200, Find(readings, "CPU clock").Value);
+            Assert.AreEqual(88, Find(readings, Card.Power).Value);
+            Assert.AreEqual(2200, Find(readings, Card.Clock).Value);
         }
 
         [TestMethod]
@@ -136,7 +136,7 @@ namespace PcGraph.Tests
                 .With(SensorType.Temperature, "Composite Temperature", 42)
                 .With(SensorType.Temperature, "Warning Temperature", 80);
 
-            Assert.AreEqual(42, Find(Read(null, drive), "Drive temp").Value);
+            Assert.AreEqual(42, Find(Read(null, drive), Card.DriveTemperature).Value);
         }
 
         [TestMethod]
@@ -148,7 +148,7 @@ namespace PcGraph.Tests
             var gpu = new FakeHardware(HardwareType.GpuAmd, "RX").With(SensorType.Load, "GPU Core", 4);
 
             CollectionAssert.AreEqual(
-                new[] { "GPU", "Drive (Same #1)", "Drive (Same #2)", "Drive (Other)" },
+                new[] { "Use", "Same #1", "Same #2", "Other" },
                 Read(null, one, two, other, gpu).Select(x => x.Label).ToArray());
         }
 
@@ -159,8 +159,63 @@ namespace PcGraph.Tests
             var intel = new FakeHardware(HardwareType.GpuIntel, "UHD").With(SensorType.Load, "D3D 3D", 2);
 
             CollectionAssert.AreEqual(
-                new[] { "GPU (RTX)", "GPU (UHD)" },
+                new[] { "RTX", "UHD" },
                 Read(null, nvidia, intel).Select(x => x.Label).ToArray());
+        }
+
+        [TestMethod]
+        [DataRow("NVIDIA GeForce RTX 3060", "RTX 3060")]
+        [DataRow("Intel(R) UHD Graphics 770", "UHD 770")]
+        [DataRow("AMD Radeon RX 6700 XT", "RX 6700 XT")]
+        [DataRow("AMD Radeon(TM) Graphics", "AMD Radeon Graphics")]
+        [DataRow("WDC WDS480G2G0C-00AJM0", "WDS480G2G0C")]
+        [DataRow("WDC WD10JMVW-11AJGS2", "WD10JMVW")]
+        [DataRow("TOSHIBA MQ04UBF100", "MQ04UBF100")]
+        [DataRow("TOSHIBA-TR200", "TOSHIBA-TR200")]
+        [DataRow("ST2000DM008-2FR102", "ST2000DM008")]
+        [DataRow("Samsung SSD 980 PRO 1TB", "Samsung SSD 980 PRO 1TB")]
+        public void ShortensDeviceNames(string name, string expected)
+        {
+            Assert.AreEqual(expected, Rules.ShortName(name));
+        }
+
+        [TestMethod]
+        public void NumbersDevicesWithTheSameShortName()
+        {
+            var one = new FakeHardware(HardwareType.Storage, "ST2000DM008-2FR102", "hdd", "0").With(SensorType.Load, "Total Activity", 1);
+            var two = new FakeHardware(HardwareType.Storage, "ST2000DM008-2UB102", "hdd", "1").With(SensorType.Load, "Total Activity", 2);
+
+            CollectionAssert.AreEqual(
+                new[] { "ST2000DM008 #1", "ST2000DM008 #2" },
+                Read(null, one, two).Select(x => x.Label).ToArray());
+        }
+
+        [TestMethod]
+        public void SeveralDevicesKeepTheKindOfValueInTheLabel()
+        {
+            var nvidia = new FakeHardware(HardwareType.GpuNvidia, "RTX")
+                .With(SensorType.Load, "GPU Memory", 1)
+                .With(SensorType.Temperature, "GPU Hot Spot", 2)
+                .With(SensorType.Fan, "GPU Fan 1", 3);
+            var intel = new FakeHardware(HardwareType.GpuIntel, "UHD");
+            FakeHardware Cpu(string id) => new FakeHardware(HardwareType.Cpu, "Xeon", "cpu", id).With(SensorType.Load, "CPU Core Max", 4);
+
+            CollectionAssert.AreEqual(
+                new[] { "CPU #1 busiest core", "CPU #2 busiest core", "RTX memory", "RTX hot spot", "GPU Fan 1 (RTX)" },
+                Read(null, nvidia, intel, Cpu("0"), Cpu("1")).Select(x => x.Label).ToArray());
+        }
+
+        [TestMethod]
+        public void OnlyTheFirstGpuPrefersTheGpuColor()
+        {
+            FakeHardware NewGpu(string id) => new FakeHardware(HardwareType.GpuAmd, "RX", "gpu", id)
+                .With(SensorType.Load, "GPU Core", 1)
+                .With(SensorType.Temperature, "GPU Core", 1);
+
+            int?[] colors = Read(null, NewGpu("0"), NewGpu("1")).Select(x => x.Color).ToArray();
+
+            Assert.IsNotNull(colors[0]);
+            CollectionAssert.AreEqual(new[] { colors[0], null, colors[0], null }, colors);
         }
 
         [TestMethod]
@@ -200,6 +255,6 @@ namespace PcGraph.Tests
         private static List<Reading> Read(string adapter, params IHardware[] hardware) =>
             Rules.Read(hardware, hardware, adapter);
 
-        private static Reading Find(IEnumerable<Reading> readings, string label) => readings.Single(x => x.Label == label);
+        private static Reading Find(IEnumerable<Reading> readings, Card card) => readings.Single(x => x.Card == card);
     }
 }
