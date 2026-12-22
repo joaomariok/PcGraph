@@ -6,6 +6,7 @@ A small, light Windows app that graphs the most important hardware sensors. Its 
 - One card for each part of the PC, all with the same time range: 1, 5, 10, 30 or 60 minutes.
 - The solid line is the average, and the lighter area above it shows the peaks. At 1 minute, the line shows every reading.
 - Three levels of detail. Changing the level or the time never clears the history.
+- Light and dark themes. **System** follows Windows.
 
 ## Levels
 
@@ -30,7 +31,7 @@ Each level adds to the previous one. Sensors that your PC doesn't have are not s
 
 The app isn't signed, so Windows may show a warning the first time. To continue, select **More info**, then **Run anyway**.
 
-The last level and time are saved in `settings.ini`, next to the app. To uninstall, delete the folder.
+The last level, time and theme are saved in `settings.ini`, next to the app. To uninstall, delete the folder.
 
 ### PawnIO
 

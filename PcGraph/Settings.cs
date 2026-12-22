@@ -11,7 +11,14 @@ namespace PcGraph
         Full
     }
 
-    /// <summary>The last level and time used, kept in a two-line settings.ini.</summary>
+    internal enum Theme
+    {
+        System,
+        Light,
+        Dark
+    }
+
+    /// <summary>The last level, time and theme used, kept in settings.ini.</summary>
     internal sealed class Settings
     {
         public static readonly int[] Times = { 1, 5, 10, 30, 60 };
@@ -20,27 +27,38 @@ namespace PcGraph
 
         public int Minutes { get; set; } = 10;
 
-        /// <summary>Returns the defaults if the file is missing, unreadable or invalid.</summary>
+        public Theme Theme { get; set; } = Theme.System;
+
+        /// <summary>
+        /// Returns the defaults if the file is missing, unreadable or invalid.
+        /// The theme is separate, because older files don't have it.
+        /// </summary>
         public static Settings Load(string path)
         {
+            var settings = new Settings();
             try
             {
                 string[] lines = File.ReadAllLines(path);
                 string level = Find(lines, "level");
                 string minutes = Find(lines, "minutes");
+                string theme = Find(lines, "theme");
 
                 // Compare names, because Enum.TryParse also accepts numbers.
                 if (Enum.GetNames(typeof(Level)).Contains(level) &&
                     int.TryParse(minutes, out int time) && Times.Contains(time))
                 {
-                    return new Settings { Level = (Level)Enum.Parse(typeof(Level), level), Minutes = time };
+                    settings.Level = (Level)Enum.Parse(typeof(Level), level);
+                    settings.Minutes = time;
                 }
+
+                if (Enum.GetNames(typeof(Theme)).Contains(theme))
+                    settings.Theme = (Theme)Enum.Parse(typeof(Theme), theme);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
             }
 
-            return new Settings();
+            return settings;
         }
 
         /// <summary>Does nothing if the file can't be written.</summary>
@@ -48,7 +66,7 @@ namespace PcGraph
         {
             try
             {
-                File.WriteAllLines(path, new[] { "level=" + Level, "minutes=" + Minutes });
+                File.WriteAllLines(path, new[] { "level=" + Level, "minutes=" + Minutes, "theme=" + Theme });
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {

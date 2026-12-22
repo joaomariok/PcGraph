@@ -18,19 +18,8 @@ namespace PcGraph
         private const double LineWidth = 2.5;
         private const TextFormatFlags TextFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
 
-        // Every pair is distinguishable for color blind people. See Rules for the fixed ones.
-        private static readonly OxyColor[] Colors =
-        {
-            OxyColor.FromRgb(0x23, 0x66, 0xE9),
-            OxyColor.FromRgb(0x0F, 0xA0, 0x5C),
-            OxyColor.FromRgb(0xF1, 0x5B, 0x00),
-            OxyColor.FromRgb(0xB1, 0x39, 0xAB)
-        };
-
         // After the last color, start again with another line style.
         private static readonly LineStyle[] Styles = { LineStyle.Solid, LineStyle.Dash, LineStyle.Dot };
-
-        private static readonly OxyColor GridColor = OxyColor.FromRgb(0xE3, 0xE8, 0xEE);
 
         private readonly Dictionary<Line, LineSeries> averages = new Dictionary<Line, LineSeries>();
         private readonly Dictionary<Line, AreaSeries> peaks = new Dictionary<Line, AreaSeries>();
@@ -49,7 +38,6 @@ namespace PcGraph
         public Graph(Card card)
         {
             Card = card;
-            BackColor = Look.Back;
             AccessibleName = card.Name;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             SetStyle(ControlStyles.Selectable, false);
@@ -62,22 +50,20 @@ namespace PcGraph
             valueAxis = new LinearAxis
             {
                 Position = AxisPosition.Left,
-                MajorGridlineStyle = LineStyle.Solid,
-                MajorGridlineColor = GridColor
+                MajorGridlineStyle = LineStyle.Solid
             };
 
             Model = new PlotModel { DefaultFont = "Segoe UI", PlotAreaBorderThickness = new OxyThickness(0) };
             foreach (LinearAxis axis in new[] { timeAxis, valueAxis })
             {
                 axis.TickStyle = OxyPlot.Axes.TickStyle.None;
-                axis.TextColor = OxyColor.FromRgb(Look.SoftText.R, Look.SoftText.G, Look.SoftText.B);
                 Model.Axes.Add(axis);
             }
 
             // No zoom or pan: the time buttons set the range.
             var controller = new PlotController();
             controller.UnbindAll();
-            plot = new PlotView { BackColor = Color.White, Controller = controller, TabStop = false, Model = Model };
+            plot = new PlotView { Controller = controller, TabStop = false, Model = Model };
             Controls.Add(plot);
         }
 
@@ -109,6 +95,12 @@ namespace PcGraph
 
         public void Draw(History history, IEnumerable<Line> lines, int minutes)
         {
+            Look look = Look.Current;
+            BackColor = look.Back;
+            plot.BackColor = look.Card;
+            timeAxis.TextColor = valueAxis.TextColor = look.SoftText.ToOxyColor();
+            valueAxis.MajorGridlineColor = look.Grid.ToOxyColor();
+
             this.minutes = minutes;
             timeAxis.Maximum = history.Last;
             timeAxis.Minimum = history.Last - minutes * 60;
@@ -121,13 +113,16 @@ namespace PcGraph
             {
                 if (!averages.TryGetValue(line, out LineSeries average))
                 {
-                    OxyColor color = Colors[line.Slot % Colors.Length];
-                    average = new LineSeries { Color = color, LineStyle = Styles[line.Slot / Colors.Length % Styles.Length], LineJoin = LineJoin.Round };
+                    average = new LineSeries { LineStyle = Styles[line.Slot / look.Lines.Length % Styles.Length], LineJoin = LineJoin.Round };
                     averages.Add(line, average);
-                    peaks.Add(line, new AreaSeries { Color = OxyColor.FromAColor(150, color), Color2 = OxyColors.Transparent, Fill = OxyColor.FromAColor(70, color) });
+                    peaks.Add(line, new AreaSeries { Color2 = OxyColors.Transparent });
                 }
 
                 AreaSeries peak = peaks[line];
+                OxyColor color = LineColor(line).ToOxyColor();
+                average.Color = color;
+                peak.Color = OxyColor.FromAColor(150, color);
+                peak.Fill = OxyColor.FromAColor(70, color);
                 history.Fill(line, timeAxis.Minimum, Step(minutes), average.Points, peak.Points);
                 foreach (DataPoint point in peak.Points)
                 {
@@ -168,16 +163,17 @@ namespace PcGraph
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Look.Round(e.Graphics, ClientRectangle, Scale(10), Color.White, Look.Border);
+            Look look = Look.Current;
+            Look.Round(e.Graphics, ClientRectangle, Scale(10), look.Card, look.Border);
             if (titleFont == null)
                 return;
 
-            TextRenderer.DrawText(e.Graphics, Card.Name, titleFont, new Point(Scale(14), Scale(9)), Look.Text, TextFlags);
+            TextRenderer.DrawText(e.Graphics, Card.Name, titleFont, new Point(Scale(14), Scale(9)), look.Text, TextFlags);
             foreach (Item item in items)
             {
                 PaintMark(e.Graphics, item);
-                TextRenderer.DrawText(e.Graphics, item.Line.Label, labelFont, item.LabelArea, Look.SoftText, TextFlags);
-                TextRenderer.DrawText(e.Graphics, item.Value, valueFont, item.ValueArea, Look.Text, TextFlags);
+                TextRenderer.DrawText(e.Graphics, item.Line.Label, labelFont, item.LabelArea, look.SoftText, TextFlags);
+                TextRenderer.DrawText(e.Graphics, item.Value, valueFont, item.ValueArea, look.Text, TextFlags);
             }
         }
 
@@ -216,6 +212,8 @@ namespace PcGraph
                     return Format(100, unit);
             }
         }
+
+        private static Color LineColor(Line line) => Look.Current.Lines[line.Slot % Look.Current.Lines.Length];
 
         private static int TextWidth(string text, Font font) => TextRenderer.MeasureText(text, font, Size.Empty, TextFlags & ~TextFormatFlags.EndEllipsis).Width + 1;
 
@@ -266,11 +264,10 @@ namespace PcGraph
         private void PaintMark(Graphics graphics, Item item)
         {
             // In as many pieces as the line style: one if solid, two if dashed, three if dotted.
-            OxyColor color = Colors[item.Line.Slot % Colors.Length];
-            int pieces = item.Line.Slot / Colors.Length % Styles.Length + 1;
+            int pieces = item.Line.Slot / Look.Current.Lines.Length % Styles.Length + 1;
             int gap = Scale(2);
             int width = (item.Mark.Width - gap * (pieces - 1)) / pieces;
-            using (var brush = new SolidBrush(Color.FromArgb(color.R, color.G, color.B)))
+            using (var brush = new SolidBrush(LineColor(item.Line)))
             {
                 for (int i = 0; i < pieces; i++)
                     graphics.FillRectangle(brush, item.Mark.X + i * (width + gap), item.Mark.Y, width, item.Mark.Height);

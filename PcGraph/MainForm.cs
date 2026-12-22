@@ -13,19 +13,24 @@ namespace PcGraph
         private const int MinRowHeight = 150;
         private const int MinWidthFor3 = 960;
 
+        private const int WmSettingChange = 0x1A;
+
         private readonly History history = new History();
         private readonly Settings settings;
         private readonly string settingsPath;
         private readonly bool hasDriver;
-        private readonly Button driverButton;
+        private readonly Func<bool> isWindowsDark;
+        private readonly BarButton driverButton;
+        private readonly Dropdown themeList;
         private readonly TableLayoutPanel grid;
         private readonly Graph[] graphs;
         private Graph[] visible = new Graph[0];
         private int columns;
         private bool wasMinimized;
 
-        public MainForm(string settingsPath, bool hasDriver)
+        public MainForm(string settingsPath, bool hasDriver, Func<bool> isWindowsDark)
         {
+            this.isWindowsDark = isWindowsDark;
             this.settingsPath = settingsPath;
             this.hasDriver = hasDriver;
             settings = Settings.Load(settingsPath);
@@ -36,7 +41,6 @@ namespace PcGraph
             AutoScaleMode = AutoScaleMode.Dpi;
             Text = "PcGraph";
             Font = SystemFonts.MessageBoxFont;
-            BackColor = Look.Back;
             ClientSize = new Size(1200, 820);
             MinimumSize = new Size(800, 480);
             StartPosition = FormStartPosition.CenterScreen;
@@ -44,7 +48,7 @@ namespace PcGraph
             // Until the first reading arrives.
             UseWaitCursor = true;
 
-            driverButton = new Button { Text = "Install PawnIO", AutoSize = true, Padding = new Padding(8, 3, 8, 3), Anchor = AnchorStyles.Left, UseVisualStyleBackColor = true };
+            driverButton = new BarButton { Text = "Install PawnIO" };
             // Explorer opens the browser without administrator rights.
             driverButton.Click += (sender, e) => Process.Start("explorer.exe", "https://pawnio.eu");
 
@@ -55,10 +59,24 @@ namespace PcGraph
             times.Controls.AddRange(Settings.Times
                 .Select(x => NewChoice(x + " min", x == settings.Minutes, () => settings.Minutes = x)).ToArray());
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16, 9, 0, 3), Font = new Font(Font.FontFamily, 10.5f) };
-            bar.Controls.Add(levels);
-            bar.Controls.Add(times);
-            bar.Controls.Add(driverButton);
+            themeList = new Dropdown("Theme", Enum.GetValues(typeof(Theme)).Cast<object>(), settings.Theme) { Anchor = AnchorStyles.Top };
+            themeList.SelectedItemChanged += (sender, e) =>
+            {
+                settings.Theme = (Theme)themeList.SelectedItem;
+                ApplyTheme();
+                Apply();
+            };
+
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = Padding.Empty };
+            buttons.Controls.Add(levels);
+            buttons.Controls.Add(times);
+            buttons.Controls.Add(driverButton);
+
+            var bar = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1, Padding = new Padding(16, 9, 0, 3), Font = new Font(Font.FontFamily, 10.5f) };
+            bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bar.ColumnStyles.Add(new ColumnStyle());
+            bar.Controls.Add(buttons, 0, 0);
+            bar.Controls.Add(themeList, 1, 0);
 
             grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 10), AutoScroll = true };
             Controls.Add(grid);
@@ -66,6 +84,8 @@ namespace PcGraph
             ResumeLayout(false);
             PerformLayout();
 
+            grid.HandleCreated += (sender, e) => Look.PaintScrollBars(grid);
+            ApplyTheme();
             Draw();
         }
 
@@ -90,6 +110,24 @@ namespace PcGraph
                 UseWaitCursor = false;
 
             Draw();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Look.PaintTitleBar(this);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+
+            // Windows sends this when its app mode changes, among other settings.
+            if (m.Msg == WmSettingChange && settings.Theme == Theme.System && isWindowsDark() != Look.Current.IsDark)
+            {
+                ApplyTheme();
+                Draw();
+            }
         }
 
         protected override void OnLoad(EventArgs e)
@@ -136,6 +174,20 @@ namespace PcGraph
                 }
             };
             return choice;
+        }
+
+        private void ApplyTheme()
+        {
+            bool isDark = settings.Theme == Theme.Dark || (settings.Theme == Theme.System && isWindowsDark());
+            Look look = isDark ? Look.Dark : Look.Light;
+            Look.Current = look;
+
+            BackColor = look.Back;
+            ForeColor = look.Text;
+
+            Look.PaintTitleBar(this);
+            Look.PaintScrollBars(grid);
+            Invalidate(true);
         }
 
         private void Apply()

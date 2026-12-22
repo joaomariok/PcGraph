@@ -14,7 +14,7 @@ namespace PcGraph
             Application.SetCompatibleTextRenderingDefault(false);
 
             string settingsPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.ini");
-            using (var form = new MainForm(settingsPath, PawnIo.IsInstalled))
+            using (var form = new MainForm(settingsPath, PawnIo.IsInstalled, Look.IsWindowsDark))
             {
                 var reader = new Reader(form.Post);
                 form.Shown += (sender, e) => reader.Start();

@@ -2,17 +2,22 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OxyPlot.Axes;
 using OxyPlot.Series;
+using OxyPlot.WindowsForms;
 
 namespace PcGraph.Tests
 {
     [TestClass]
     public sealed class FormTests
     {
+        private const int WmSettingChange = 0x1A;
+
         private string path;
+        private bool isWindowsDark;
         private DateTime time = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
 
         [TestInitialize]
@@ -200,11 +205,55 @@ namespace PcGraph.Tests
         }
 
         [STATestMethod]
+        public void SwitchingTheThemeKeepsTheHistoryAndIsRemembered()
+        {
+            using (MainForm form = Open())
+            {
+                Add(form, 3);
+                Pick(form, "1 min");
+                AssertTheme(form, Look.Light);
+
+                ThemeList(form).Menu.Items[2].PerformClick();
+                Assert.AreEqual("Theme: Dark", ThemeList(form).Text);
+                AssertTheme(form, Look.Dark);
+                Assert.HasCount(3, Lines(form.VisibleGraphs[0]).Single().Points);
+            }
+
+            using (MainForm form = Open())
+            {
+                Add(form, 1);
+                Assert.AreEqual(Theme.Dark, ThemeList(form).SelectedItem);
+                AssertTheme(form, Look.Dark);
+            }
+        }
+
+        [STATestMethod]
+        public void OnlyTheSystemThemeFollowsWindows()
+        {
+            using (MainForm form = Open())
+            {
+                Add(form, 1);
+                AssertTheme(form, Look.Light);
+
+                isWindowsDark = true;
+                SendMessage(form.Handle, WmSettingChange, IntPtr.Zero, IntPtr.Zero);
+                AssertTheme(form, Look.Dark);
+
+                ThemeList(form).SelectedItem = Theme.Light;
+                SendMessage(form.Handle, WmSettingChange, IntPtr.Zero, IntPtr.Zero);
+                AssertTheme(form, Look.Light);
+
+                ThemeList(form).SelectedItem = Theme.System;
+                AssertTheme(form, Look.Dark);
+            }
+        }
+
+        [STATestMethod]
         public void OffersTheDriverOnlyWhenMissing()
         {
             foreach (bool hasDriver in new[] { true, false })
             {
-                using (var form = new MainForm(path, hasDriver))
+                using (var form = new MainForm(path, hasDriver, () => false))
                 {
                     Pick(form, "Basic");
                     Assert.IsFalse(form.OffersDriver);
@@ -253,9 +302,21 @@ namespace PcGraph.Tests
 
         private static IEnumerable<LineSeries> Lines(Graph graph) => graph.Model.Series.OfType<LineSeries>().Where(x => !(x is AreaSeries));
 
+        private static Dropdown ThemeList(Control form) => All(form).OfType<Dropdown>().Single();
+
+        private static void AssertTheme(MainForm form, Look look)
+        {
+            Assert.AreEqual(look.Back, form.BackColor);
+            Assert.AreEqual(look.Lines[2].ToOxyColor(), Lines(form.VisibleGraphs[0]).First().Color);
+            Assert.AreEqual(look.SoftText.ToOxyColor(), TimeAxis(form.VisibleGraphs[0]).TextColor);
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr first, IntPtr second);
+
         private static void Pick(Control form, string text) => Button(form, text).Checked = true;
 
-        private MainForm Open() => new MainForm(path, true);
+        private MainForm Open() => new MainForm(path, true, () => isWindowsDark);
 
         private void Add(MainForm form, int seconds)
         {

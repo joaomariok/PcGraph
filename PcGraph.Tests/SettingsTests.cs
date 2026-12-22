@@ -40,11 +40,11 @@ namespace PcGraph.Tests
         }
 
         [TestMethod]
-        public void SavesTwoLines()
+        public void SavesThreeLines()
         {
-            new Settings { Level = Level.Medium, Minutes = 30 }.Save(path);
+            new Settings { Level = Level.Medium, Minutes = 30, Theme = Theme.Dark }.Save(path);
 
-            CollectionAssert.AreEqual(new[] { "level=Medium", "minutes=30" }, File.ReadAllLines(path));
+            CollectionAssert.AreEqual(new[] { "level=Medium", "minutes=30", "theme=Dark" }, File.ReadAllLines(path));
         }
 
         [TestMethod]
@@ -64,6 +64,32 @@ namespace PcGraph.Tests
         }
 
         [TestMethod]
+        [DataRow(Theme.System)]
+        [DataRow(Theme.Light)]
+        [DataRow(Theme.Dark)]
+        public void LoadsEveryTheme(object theme)
+        {
+            new Settings { Theme = (Theme)theme }.Save(path);
+
+            Assert.AreEqual(theme, Settings.Load(path).Theme);
+        }
+
+        [TestMethod]
+        [DataRow("")]
+        [DataRow("\ntheme=Pink")]
+        [DataRow("\ntheme=2")]
+        public void MissingOrInvalidThemeKeepsTheRest(string theme)
+        {
+            File.WriteAllText(path, "level=Full\nminutes=30" + theme);
+
+            Settings settings = Settings.Load(path);
+
+            Assert.AreEqual(Level.Full, settings.Level);
+            Assert.AreEqual(30, settings.Minutes);
+            Assert.AreEqual(Theme.System, settings.Theme);
+        }
+
+        [TestMethod]
         public void UnusablePathIsIgnored()
         {
             // A folder can't be read or written as a file.
@@ -79,6 +105,7 @@ namespace PcGraph.Tests
             Settings settings = Settings.Load(path);
             Assert.AreEqual(Level.Basic, settings.Level);
             Assert.AreEqual(10, settings.Minutes);
+            Assert.AreEqual(Theme.System, settings.Theme);
         }
     }
 }
