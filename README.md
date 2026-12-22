@@ -5,6 +5,7 @@ A small, light Windows app that graphs the most important hardware sensors. Its 
 - One reading per second, with the last 60 minutes in memory.
 - One card for each part of the PC, all with the same time range: 1, 5, 10, 30 or 60 minutes.
 - The solid line is the average, and the lighter area above it shows the peaks. At 1 minute, the line shows every reading.
+- RAM and GPU memory also show the amount in use, such as *21.2 of 31.8 GB*.
 - Three levels of detail. Changing the level or the time never clears the history.
 - Light and dark themes. **System** follows Windows.
 

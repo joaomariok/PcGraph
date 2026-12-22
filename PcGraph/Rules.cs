@@ -51,6 +51,9 @@ namespace PcGraph
 
         public float Value { get; set; }
 
+        /// <summary>The value as an amount of memory, such as "21.2 of 31.8 GB", or null.</summary>
+        public string Amount { get; set; }
+
         /// <summary>Hide the line while it has only read 0, which means that nothing is connected or readable.</summary>
         public bool HideZero { get; set; }
     }
@@ -68,13 +71,13 @@ namespace PcGraph
         private static readonly Rule[] Table =
         {
             new Rule(Level.Basic, Card.Cpu, "Use", HardwareType.Cpu, SensorType.Load, "CPU Total") { Color = CpuColor },
-            new Rule(Level.Basic, Card.Memory, "Use", HardwareType.Memory, SensorType.Load, "Memory") { Color = MemoryColor },
+            new Rule(Level.Basic, Card.Memory, "Use", HardwareType.Memory, SensorType.Load, "Memory") { Color = MemoryColor, Used = "Memory Used", Free = "Memory Available" },
             new Rule(Level.Basic, Card.Gpu, "Use", Gpu, SensorType.Load, "GPU Core", "D3D 3D") { Color = GpuColor },
             new Rule(Level.Basic, Card.Drives, "Use", HardwareType.Storage, SensorType.Load, "Total Activity"),
             new Rule(Level.Basic, Card.Network, "Download", HardwareType.Network, SensorType.Throughput, "Download Speed") { Scale = BytesToMbit, Color = CpuColor },
             new Rule(Level.Basic, Card.Network, "Upload", HardwareType.Network, SensorType.Throughput, "Upload Speed") { Scale = BytesToMbit },
             new Rule(Level.Medium, Card.Cpu, "Busiest core", HardwareType.Cpu, SensorType.Load, "CPU Core Max") { Suffix = " busiest core" },
-            new Rule(Level.Medium, Card.Gpu, "Memory", Gpu, SensorType.Load, "GPU Memory") { Suffix = " memory" },
+            new Rule(Level.Medium, Card.Gpu, "Memory", Gpu, SensorType.Load, "GPU Memory") { Suffix = " memory", Used = "GPU Memory Used", Total = "GPU Memory Total" },
             new Rule(Level.Medium, Card.Temperature, "CPU", HardwareType.Cpu, SensorType.Temperature, "CPU Package", "Core (Tctl/Tdie)", "Core (Tdie)", "Core (Tctl)")
             {
                 Color = CpuColor,
@@ -117,6 +120,7 @@ namespace PcGraph
 
                     // The network lines continue when the active adapter changes.
                     string device = rule.Hardware == HardwareType.Network ? "" : item.Identifier.ToString();
+                    float value = Clean(sensor.Value, rule);
                     readings.Add(new Reading
                     {
                         Key = rule.Card.Name + " " + rule.Label + device,
@@ -124,7 +128,8 @@ namespace PcGraph
                         Card = rule.Card,
                         Label = names[item] == null ? rule.Label : names[item] + rule.Suffix,
                         Color = item == first ? rule.Color : null,
-                        Value = Clean(sensor.Value, rule),
+                        Value = value,
+                        Amount = float.IsNaN(value) ? null : Amount(item.Sensors, rule),
                         HideZero = rule.HideZero
                     });
                 }
@@ -172,6 +177,24 @@ namespace PcGraph
 
             float scaled = value.Value * (rule?.Scale ?? 1);
             return rule?.Card.Unit == "%" ? Math.Max(0, Math.Min(100, scaled)) : scaled;
+        }
+
+        private static string Amount(ISensor[] sensors, Rule rule)
+        {
+            float used = Gigabytes(sensors, rule.Used);
+            float total = rule.Total == null ? used + Gigabytes(sensors, rule.Free) : Gigabytes(sensors, rule.Total);
+            if (float.IsNaN(used) || float.IsNaN(total) || total <= 0)
+                return null;
+
+            string text = used < 1 ? (used * 1024).ToString("0") + " MB" : used.ToString("0.0");
+            return text + " of " + total.ToString("0.0") + " GB";
+        }
+
+        // Like Windows, the library counts 1024 MB in each GB.
+        private static float Gigabytes(ISensor[] sensors, string name)
+        {
+            ISensor sensor = sensors.FirstOrDefault(x => x.Name == name && (x.SensorType == SensorType.Data || x.SensorType == SensorType.SmallData));
+            return Clean(sensor?.Value, null) / (sensor?.SensorType == SensorType.SmallData ? 1024 : 1);
         }
 
         /// <summary>A short name of each device, or null unless there is more than one of the same kind.</summary>
@@ -244,6 +267,14 @@ namespace PcGraph
             public float Scale { get; set; } = 1;
 
             public bool HideZero { get; set; }
+
+            /// <summary>Name of the sensor with the used memory, or null if the value isn't about memory.</summary>
+            public string Used { get; set; }
+
+            public string Total { get; set; }
+
+            /// <summary>Used when there is no sensor with the total.</summary>
+            public string Free { get; set; }
 
             /// <summary>If no name matches, use the highest value among the sensors accepted here.</summary>
             public Func<string, bool> HighestOf { get; set; }

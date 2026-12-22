@@ -133,6 +133,19 @@ namespace PcGraph.Tests
         }
 
         [STATestMethod]
+        public void ShowsTheAmountOfMemory()
+        {
+            using (MainForm form = Open())
+            {
+                Reading reading = New(Level.Basic, "Use", Card.Memory, 67);
+                reading.Amount = "21.2 of 31.8 GB";
+                form.Add(time, new List<Reading> { reading });
+
+                Assert.AreEqual("Use 67 % (21.2 of 31.8 GB)", form.VisibleGraphs.Single().AccessibleDescription);
+            }
+        }
+
+        [STATestMethod]
         public void PeaksStayVisibleInLongTimes()
         {
             using (MainForm form = Open())

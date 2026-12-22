@@ -34,6 +34,9 @@ namespace PcGraph
 
         public string Label { get; set; }
 
+        /// <summary>The last amount of memory, or null.</summary>
+        public string Amount { get; set; }
+
         /// <summary>The last value, or NaN.</summary>
         public float Current { get; private set; } = float.NaN;
 
@@ -183,17 +186,19 @@ namespace PcGraph
                 if (pending.TryGetValue(line.Key, out Reading reading))
                 {
                     line.Label = reading.Label;
+                    line.Amount = reading.Amount;
                     line[next] = reading.Value;
                     pending.Remove(line.Key);
                 }
                 else
                 {
+                    line.Amount = null;
                     line[next] = float.NaN;
                 }
             }
 
             foreach (Reading reading in readings.Where(x => pending.ContainsKey(x.Key)))
-                lines.Add(new Line(reading, Size) { Label = reading.Label, [next] = reading.Value });
+                lines.Add(new Line(reading, Size) { Label = reading.Label, Amount = reading.Amount, [next] = reading.Value });
 
             foreach (Line line in lines.Where(x => x.Slot < 0 && x.IsShown))
                 line.Slot = FreeSlot(line);

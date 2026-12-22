@@ -252,6 +252,48 @@ namespace PcGraph.Tests
             Assert.AreEqual(100, Read(null, gpu).Single().Value);
         }
 
+        [TestMethod]
+        public void MemoryHasTheAmount()
+        {
+            var memory = new FakeHardware(HardwareType.Memory, "Total Memory")
+                .With(SensorType.Load, "Memory", 67)
+                .With(SensorType.Data, "Memory Used", 21.2f)
+                .With(SensorType.Data, "Memory Available", 10.6f);
+
+            Assert.AreEqual($"{21.2:0.0} of {31.8:0.0} GB", Read(null, memory).Single().Amount);
+        }
+
+        [TestMethod]
+        public void GpuMemoryHasTheAmountInMegabytesBelow1Gigabyte()
+        {
+            var gpu = new FakeHardware(HardwareType.GpuNvidia, "RTX")
+                .With(SensorType.Load, "GPU Core", 5)
+                .With(SensorType.Load, "GPU Memory", 14)
+                .With(SensorType.SmallData, "GPU Memory Used", 1792)
+                .With(SensorType.SmallData, "GPU Memory Total", 12288);
+
+            CollectionAssert.AreEqual(new[] { null, $"{1.75:0.0} of {12:0.0} GB" }, Read(null, gpu).Select(x => x.Amount).ToArray());
+
+            gpu.Set("GPU Memory Used", 750);
+            Assert.AreEqual($"750 MB of {12:0.0} GB", Read(null, gpu)[1].Amount);
+        }
+
+        [TestMethod]
+        [DataRow(50f, null, 8f)]
+        [DataRow(50f, 4f, null)]
+        [DataRow(50f, 4f, float.NaN)]
+        [DataRow(50f, 0f, 0f)]
+        [DataRow(null, 4f, 8f)]
+        public void NoAmountWithoutAllTheValues(float? load, float? used, float? free)
+        {
+            var memory = new FakeHardware(HardwareType.Memory, "Total Memory")
+                .With(SensorType.Load, "Memory", load)
+                .With(SensorType.Data, "Memory Used", used)
+                .With(SensorType.Data, "Memory Available", free);
+
+            Assert.IsNull(Read(null, memory).Single().Amount);
+        }
+
         private static List<Reading> Read(string adapter, params IHardware[] hardware) =>
             Rules.Read(hardware, hardware, adapter);
 

@@ -139,7 +139,7 @@ namespace PcGraph
                 // The areas go behind all the lines.
                 Model.Series.Insert(items.Count, peak);
                 Model.Series.Add(average);
-                items.Add(new Item { Line = line, Value = Format(line.Current, Card.Unit) });
+                items.Add(new Item { Line = line, Value = Format(line.Current, Card.Unit), Amount = line.Amount });
             }
 
             double half = Card.Unit == "%" ? 50 : HalfOfTop(top);
@@ -147,7 +147,7 @@ namespace PcGraph
             // A bit more on both sides, so that lines at the limits aren't cut in half.
             valueAxis.Minimum = -half * Edge;
             valueAxis.Maximum = half * (2 + Edge);
-            AccessibleDescription = string.Join(", ", items.Select(x => x.Line.Label + " " + x.Value));
+            AccessibleDescription = string.Join(", ", items.Select(x => x.Line.Label + " " + x.Value + (x.Amount == null ? "" : " (" + x.Amount + ")")));
 
             Arrange();
             plot.InvalidatePlot(true);
@@ -174,6 +174,8 @@ namespace PcGraph
                 PaintMark(e.Graphics, item);
                 TextRenderer.DrawText(e.Graphics, item.Line.Label, labelFont, item.LabelArea, look.SoftText, TextFlags);
                 TextRenderer.DrawText(e.Graphics, item.Value, valueFont, item.ValueArea, look.Text, TextFlags);
+                if (item.AmountArea.Width > 0)
+                    TextRenderer.DrawText(e.Graphics, item.Amount, labelFont, item.AmountArea, look.SoftText, TextFlags);
             }
         }
 
@@ -239,7 +241,14 @@ namespace PcGraph
                 // The values have a fixed width, so that the next ones don't move.
                 int value = Math.Max(widest, TextWidth(item.Value, valueFont));
                 int label = TextWidth(item.Line.Label, labelFont);
-                if (x > left && x + mark + gap + label + gap + value > right)
+                int amount = item.Amount == null ? 0 : TextWidth(item.Amount, labelFont);
+
+                // The label matters more than the amount, if the card is too narrow for both.
+                if (left + mark + gap + label + gap + value + gap + amount > right)
+                    amount = 0;
+
+                int extra = amount > 0 ? gap + amount : 0;
+                if (x > left && x + mark + gap + label + gap + value + extra > right)
                 {
                     x = left;
                     y += valueFont.Height;
@@ -250,7 +259,8 @@ namespace PcGraph
                 item.Mark = new Rectangle(x, baseline - mark + Scale(1), mark, mark);
                 item.LabelArea = new Rectangle(x + mark + gap, baseline - Ascent(labelFont), label, labelFont.Height);
                 item.ValueArea = new Rectangle(item.LabelArea.Right + gap, y, value, valueFont.Height);
-                x = item.ValueArea.Right + Scale(12);
+                item.AmountArea = new Rectangle(item.ValueArea.Right + gap, item.LabelArea.Y, amount, labelFont.Height);
+                x = item.ValueArea.Right + extra + Scale(12);
             }
 
             y += valueFont.Height + Scale(2);
@@ -317,11 +327,16 @@ namespace PcGraph
 
             public string Value { get; set; }
 
+            public string Amount { get; set; }
+
             public Rectangle Mark { get; set; }
 
             public Rectangle LabelArea { get; set; }
 
             public Rectangle ValueArea { get; set; }
+
+            /// <summary>Empty if there is no amount, or no room for it.</summary>
+            public Rectangle AmountArea { get; set; }
         }
     }
 }

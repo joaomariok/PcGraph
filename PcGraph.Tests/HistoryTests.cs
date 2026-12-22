@@ -49,6 +49,19 @@ namespace PcGraph.Tests
         }
 
         [TestMethod]
+        public void KeepsTheLastAmountUntilAGap()
+        {
+            Reading NewMemory(string amount) => new Reading { Key = "RAM", Label = "RAM", Card = Card.Memory, Value = 1, Amount = amount };
+
+            Add(0, NewMemory("1"));
+            Assert.AreEqual("1", history.Lines.Single().Amount);
+            Add(1, NewMemory("2"));
+            Assert.AreEqual("2", history.Lines.Single().Amount);
+            Add(2);
+            Assert.IsNull(history.Lines.Single().Amount);
+        }
+
+        [TestMethod]
         [DataRow(3600)]
         [DataRow(-3600)]
         public void SleepOrClockChangeIsAGap(int seconds)
