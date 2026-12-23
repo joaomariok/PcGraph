@@ -1,5 +1,7 @@
 # PcGraph
 
+> **PcGraph is now part of [PcTools](https://github.com/joaomariok/PcTools)**, one app that also cleans your disk. This repository is archived, and gets no more updates.
+
 A small, light Windows app that graphs the most important hardware sensors. Its main purpose is to answer one question: *why is my PC slow?*
 
 - One reading per second, with the last 60 minutes in memory.
