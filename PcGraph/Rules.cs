@@ -58,7 +58,7 @@ namespace PcGraph
         public bool HideZero { get; set; }
     }
 
-    /// <summary>The sensor table: which library sensors are shown, and how.</summary>
+    /// <summary>The sensor table: which sensors are shown, and how.</summary>
     internal static class Rules
     {
         // The CPU and the first GPU have the same color on every card.
@@ -68,12 +68,11 @@ namespace PcGraph
 
         private const float BytesToMbit = 8f / 1000 / 1000;
 
+        // RAM and drive use come from Windows. See Read.
         private static readonly Rule[] Table =
         {
             new Rule(Level.Basic, Card.Cpu, "Use", HardwareType.Cpu, SensorType.Load, "CPU Total") { Color = CpuColor },
-            new Rule(Level.Basic, Card.Memory, "Use", HardwareType.Memory, SensorType.Load, "Memory") { Color = MemoryColor, Used = "Memory Used", Free = "Memory Available" },
             new Rule(Level.Basic, Card.Gpu, "Use", Gpu, SensorType.Load, "GPU Core", "D3D 3D") { Color = GpuColor },
-            new Rule(Level.Basic, Card.Drives, "Use", HardwareType.Storage, SensorType.Load, "Total Activity"),
             new Rule(Level.Basic, Card.Network, "Download", HardwareType.Network, SensorType.Throughput, "Download Speed") { Scale = BytesToMbit, Color = CpuColor },
             new Rule(Level.Basic, Card.Network, "Upload", HardwareType.Network, SensorType.Throughput, "Upload Speed") { Scale = BytesToMbit },
             new Rule(Level.Medium, Card.Cpu, "Busiest core", HardwareType.Cpu, SensorType.Load, "CPU Core Max") { Suffix = " busiest core" },
@@ -101,10 +100,38 @@ namespace PcGraph
         /// <param name="hardware">Everything the library lists.</param>
         /// <param name="ready">The hardware with a valid reading. The rest leaves a gap.</param>
         /// <param name="adapter">Identifier of the active network adapter, or null.</param>
-        public static List<Reading> Read(IList<IHardware> hardware, ICollection<IHardware> ready, string adapter)
+        /// <param name="memory">The RAM, or null for a gap.</param>
+        /// <param name="driveUse">Percentage of each drive. NaN leaves a gap.</param>
+        public static List<Reading> Read(IList<IHardware> hardware, ICollection<IHardware> ready, string adapter, Memory memory, IDictionary<IHardware, float> driveUse)
         {
             var readings = new List<Reading>();
             Dictionary<IHardware, string> names = DeviceNames(hardware);
+
+            if (memory != null)
+            {
+                readings.Add(new Reading
+                {
+                    Key = Card.Memory.Name,
+                    Level = Level.Basic,
+                    Card = Card.Memory,
+                    Label = "Use",
+                    Color = MemoryColor,
+                    Value = 100 * memory.Used / memory.Total,
+                    Amount = Amount(memory.Used, memory.Total)
+                });
+            }
+
+            foreach (IHardware item in hardware.Where(driveUse.ContainsKey))
+            {
+                readings.Add(new Reading
+                {
+                    Key = Card.Drives.Name + " " + item.Identifier,
+                    Level = Level.Basic,
+                    Card = Card.Drives,
+                    Label = names[item] ?? "Use",
+                    Value = driveUse[item]
+                });
+            }
 
             foreach (Rule rule in Table)
             {
@@ -129,7 +156,7 @@ namespace PcGraph
                         Label = names[item] == null ? rule.Label : names[item] + rule.Suffix,
                         Color = item == first ? rule.Color : null,
                         Value = value,
-                        Amount = float.IsNaN(value) ? null : Amount(item.Sensors, rule),
+                        Amount = float.IsNaN(value) ? null : Amount(Gigabytes(item.Sensors, rule.Used), Gigabytes(item.Sensors, rule.Total)),
                         HideZero = rule.HideZero
                     });
                 }
@@ -157,18 +184,8 @@ namespace PcGraph
             return readings;
         }
 
-        private static bool IsWanted(IHardware item, string adapter)
-        {
-            switch (item.HardwareType)
-            {
-                case HardwareType.Memory:
-                    return item.Name == "Total Memory";
-                case HardwareType.Network:
-                    return item.Identifier.ToString() == adapter;
-                default:
-                    return true;
-            }
-        }
+        private static bool IsWanted(IHardware item, string adapter) =>
+            item.HardwareType != HardwareType.Network || item.Identifier.ToString() == adapter;
 
         private static float Clean(float? value, Rule rule)
         {
@@ -179,10 +196,8 @@ namespace PcGraph
             return rule?.Card.Unit == "%" ? Math.Max(0, Math.Min(100, scaled)) : scaled;
         }
 
-        private static string Amount(ISensor[] sensors, Rule rule)
+        private static string Amount(float used, float total)
         {
-            float used = Gigabytes(sensors, rule.Used);
-            float total = rule.Total == null ? used + Gigabytes(sensors, rule.Free) : Gigabytes(sensors, rule.Total);
             if (float.IsNaN(used) || float.IsNaN(total) || total <= 0)
                 return null;
 
@@ -272,9 +287,6 @@ namespace PcGraph
             public string Used { get; set; }
 
             public string Total { get; set; }
-
-            /// <summary>Used when there is no sensor with the total.</summary>
-            public string Free { get; set; }
 
             /// <summary>If no name matches, use the highest value among the sensors accepted here.</summary>
             public Func<string, bool> HighestOf { get; set; }

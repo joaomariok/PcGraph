@@ -14,6 +14,7 @@ namespace PcGraph.Tests
             var nic = new FakeHardware(HardwareType.Network, "Ethernet", "nic", "{1}")
                 .With(SensorType.Throughput, "Download Speed", 1000000)
                 .With(SensorType.Throughput, "Upload Speed", 125000);
+            var disk = new FakeHardware(HardwareType.Storage, "Disk").With(SensorType.Temperature, "Temperature", 35);
             var hardware = new IHardware[]
             {
                 new FakeHardware(HardwareType.Motherboard, "Board").WithSub(
@@ -26,8 +27,6 @@ namespace PcGraph.Tests
                     .With(SensorType.Clock, "Bus Speed", 9999)
                     .With(SensorType.Clock, "P-Core #1", 4000)
                     .With(SensorType.Clock, "P-Core #2", 4500),
-                new FakeHardware(HardwareType.Memory, "Virtual Memory").With(SensorType.Load, "Memory", 99),
-                new FakeHardware(HardwareType.Memory, "Total Memory").With(SensorType.Load, "Memory", 60),
                 new FakeHardware(HardwareType.GpuNvidia, "RTX")
                     .With(SensorType.Load, "GPU Core", 30)
                     .With(SensorType.Load, "D3D 3D", 31)
@@ -36,22 +35,21 @@ namespace PcGraph.Tests
                     .With(SensorType.Temperature, "GPU Hot Spot", 65)
                     .With(SensorType.Power, "GPU Package", 100)
                     .With(SensorType.Clock, "GPU Core", 1800),
-                new FakeHardware(HardwareType.Storage, "Disk")
-                    .With(SensorType.Load, "Total Activity", 5)
-                    .With(SensorType.Temperature, "Temperature", 35),
+                disk,
                 nic
             };
+            var driveUse = new Dictionary<IHardware, float> { { disk, 5 } };
 
-            string[] actual = Read(nic.Identifier.ToString(), hardware)
+            string[] actual = Rules.Read(hardware, hardware, nic.Identifier.ToString(), new Memory { Used = 6, Total = 10 }, driveUse)
                 .Select(x => $"{x.Level} {x.Card.Name}: {x.Label} {x.Value} {x.Card.Unit}")
                 .ToArray();
 
             CollectionAssert.AreEqual(new[]
             {
-                "Basic CPU: Use 10 %",
                 "Basic Memory: Use 60 %",
-                "Basic GPU: Use 30 %",
                 "Basic Drives: Use 5 %",
+                "Basic CPU: Use 10 %",
+                "Basic GPU: Use 30 %",
                 "Basic Network: Download 8 Mbit/s",
                 "Basic Network: Upload 1 Mbit/s",
                 "Medium CPU: Busiest core 20 %",
@@ -142,9 +140,9 @@ namespace PcGraph.Tests
         [TestMethod]
         public void AddsDeviceNamesOnlyWhenThereAreSeveral()
         {
-            var one = new FakeHardware(HardwareType.Storage, "Same", "hdd", "0").With(SensorType.Load, "Total Activity", 1);
-            var two = new FakeHardware(HardwareType.Storage, "Same", "hdd", "1").With(SensorType.Load, "Total Activity", 2);
-            var other = new FakeHardware(HardwareType.Storage, "Other", "ssd", "2").With(SensorType.Load, "Total Activity", 3);
+            var one = new FakeHardware(HardwareType.Storage, "Same", "hdd", "0").With(SensorType.Temperature, "Temperature", 1);
+            var two = new FakeHardware(HardwareType.Storage, "Same", "hdd", "1").With(SensorType.Temperature, "Temperature", 2);
+            var other = new FakeHardware(HardwareType.Storage, "Other", "ssd", "2").With(SensorType.Temperature, "Temperature", 3);
             var gpu = new FakeHardware(HardwareType.GpuAmd, "RX").With(SensorType.Load, "GPU Core", 4);
 
             CollectionAssert.AreEqual(
@@ -182,8 +180,8 @@ namespace PcGraph.Tests
         [TestMethod]
         public void NumbersDevicesWithTheSameShortName()
         {
-            var one = new FakeHardware(HardwareType.Storage, "ST2000DM008-2FR102", "hdd", "0").With(SensorType.Load, "Total Activity", 1);
-            var two = new FakeHardware(HardwareType.Storage, "ST2000DM008-2UB102", "hdd", "1").With(SensorType.Load, "Total Activity", 2);
+            var one = new FakeHardware(HardwareType.Storage, "ST2000DM008-2FR102", "hdd", "0").With(SensorType.Temperature, "Temperature", 1);
+            var two = new FakeHardware(HardwareType.Storage, "ST2000DM008-2UB102", "hdd", "1").With(SensorType.Temperature, "Temperature", 2);
 
             CollectionAssert.AreEqual(
                 new[] { "ST2000DM008 #1", "ST2000DM008 #2" },
@@ -255,12 +253,23 @@ namespace PcGraph.Tests
         [TestMethod]
         public void MemoryHasTheAmount()
         {
-            var memory = new FakeHardware(HardwareType.Memory, "Total Memory")
-                .With(SensorType.Load, "Memory", 67)
-                .With(SensorType.Data, "Memory Used", 21.2f)
-                .With(SensorType.Data, "Memory Available", 10.6f);
+            Reading reading = Read(new Memory { Used = 21.2f, Total = 31.8f }).Single();
 
-            Assert.AreEqual($"{21.2:0.0} of {31.8:0.0} GB", Read(null, memory).Single().Amount);
+            Assert.AreEqual(66.7, reading.Value, 0.1);
+            Assert.AreEqual($"{21.2:0.0} of {31.8:0.0} GB", reading.Amount);
+            Assert.IsEmpty(Read((Memory)null));
+        }
+
+        [TestMethod]
+        public void DriveUseHasTheNamesOfTheDrives()
+        {
+            var one = new FakeHardware(HardwareType.Storage, "Samsung SSD 980 PRO 1TB");
+            var two = new FakeHardware(HardwareType.Storage, "WDC WD10JMVW-11AJGS2");
+            string[] Labels(params IHardware[] drives) =>
+                Rules.Read(drives, new IHardware[0], null, null, drives.ToDictionary(x => x, x => 1f)).Select(x => x.Label).ToArray();
+
+            CollectionAssert.AreEqual(new[] { "Use" }, Labels(one));
+            CollectionAssert.AreEqual(new[] { "Samsung SSD 980 PRO 1TB", "WD10JMVW" }, Labels(one, two));
         }
 
         [TestMethod]
@@ -284,18 +293,21 @@ namespace PcGraph.Tests
         [DataRow(50f, 4f, float.NaN)]
         [DataRow(50f, 0f, 0f)]
         [DataRow(null, 4f, 8f)]
-        public void NoAmountWithoutAllTheValues(float? load, float? used, float? free)
+        public void NoAmountWithoutAllTheValues(float? load, float? used, float? total)
         {
-            var memory = new FakeHardware(HardwareType.Memory, "Total Memory")
-                .With(SensorType.Load, "Memory", load)
-                .With(SensorType.Data, "Memory Used", used)
-                .With(SensorType.Data, "Memory Available", free);
+            var gpu = new FakeHardware(HardwareType.GpuNvidia, "RTX")
+                .With(SensorType.Load, "GPU Memory", load)
+                .With(SensorType.SmallData, "GPU Memory Used", used)
+                .With(SensorType.SmallData, "GPU Memory Total", total);
 
-            Assert.IsNull(Read(null, memory).Single().Amount);
+            Assert.IsNull(Read(null, gpu).Single().Amount);
         }
 
         private static List<Reading> Read(string adapter, params IHardware[] hardware) =>
-            Rules.Read(hardware, hardware, adapter);
+            Rules.Read(hardware, hardware, adapter, null, new Dictionary<IHardware, float>());
+
+        private static List<Reading> Read(Memory memory) =>
+            Rules.Read(new IHardware[0], new IHardware[0], null, memory, new Dictionary<IHardware, float>());
 
         private static Reading Find(IEnumerable<Reading> readings, Card card) => readings.Single(x => x.Card == card);
     }

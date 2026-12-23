@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net.NetworkInformation;
 using System.Threading;
 using LibreHardwareMonitor.Hardware;
+using LibreHardwareMonitor.Hardware.Storage;
 
 namespace PcGraph
 {
@@ -14,16 +15,28 @@ namespace PcGraph
         private const int Interval = 1000;
         private const int CloseTimeout = 15000;
 
+        // Reading the health of a drive, which has its temperature, can take over a second. So it is read only once per this many readings.
+        private const int DriveInterval = 60;
+
         private readonly Action<DateTime, List<Reading>> onRead;
+        private readonly Func<IHardware, DriveTimes> readTimes;
+        private readonly Dictionary<IHardware, Drive> drives = new Dictionary<IHardware, Drive>();
         private readonly HashSet<IHardware> known = new HashSet<IHardware>();
         private readonly ManualResetEvent stop = new ManualResetEvent(false);
         private readonly Thread thread;
         private volatile bool networkChanged = true;
+        private int count;
 
         /// <param name="onRead">Called on the background thread after each reading.</param>
         public Reader(Action<DateTime, List<Reading>> onRead)
+            : this(onRead, x => x is StorageDevice drive ? Native.ReadDrive(drive.Storage.PhysicalPath) : null)
+        {
+        }
+
+        internal Reader(Action<DateTime, List<Reading>> onRead, Func<IHardware, DriveTimes> readTimes)
         {
             this.onRead = onRead;
+            this.readTimes = readTimes;
             thread = new Thread(Run) { IsBackground = true, Name = "Reader" };
         }
 
@@ -38,38 +51,83 @@ namespace PcGraph
         }
 
         /// <summary>Updates the hardware and returns the values of the sensor table.</summary>
-        internal List<Reading> Read(IList<IHardware> hardware, string adapter)
+        internal List<Reading> Read(IList<IHardware> hardware, string adapter, Memory memory)
         {
             var ready = new HashSet<IHardware>();
+            var driveUse = new Dictionary<IHardware, float>();
+
+            count++;
             known.IntersectWith(hardware);
+            foreach (IHardware removed in drives.Keys.Except(hardware).ToList())
+                drives.Remove(removed);
 
             foreach (IHardware item in hardware)
             {
-                try
+                if (item.HardwareType == HardwareType.Storage)
                 {
-                    item.Update();
-                    foreach (IHardware sub in item.SubHardware)
-                        sub.Update();
+                    driveUse.Add(item, ReadDrive(item));
+                    if (drives[item].IsReady)
+                        ready.Add(item);
                 }
-                catch (Exception)
+                else if (Update(item) && !known.Add(item))
                 {
-                    // One faulty device must not stop the others. It leaves a gap.
-                    continue;
-                }
-
-                // The library also keeps 24 hours of every sensor. Turn that off to save memory.
-                foreach (ISensor sensor in item.SubHardware.SelectMany(x => x.Sensors).Concat(item.Sensors))
-                {
-                    if (sensor.ValuesTimeWindow != TimeSpan.Zero)
-                        sensor.ValuesTimeWindow = TimeSpan.Zero;
-                }
-
-                // The first reading of a device is discarded: drives report a false activity near 100%.
-                if (!known.Add(item))
+                    // Some values are about the time since the previous reading, so the first one is discarded.
                     ready.Add(item);
+                }
             }
 
-            return Rules.Read(hardware, ready, adapter);
+            return Rules.Read(hardware, ready, adapter, memory, driveUse);
+        }
+
+        /// <summary>Returns false if the device failed. One faulty device must not stop the others. It leaves a gap.</summary>
+        private static bool Update(IHardware hardware)
+        {
+            try
+            {
+                hardware.Update();
+                foreach (IHardware sub in hardware.SubHardware)
+                    sub.Update();
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            // The library also keeps 24 hours of every sensor. Turn that off to save memory.
+            foreach (ISensor sensor in hardware.SubHardware.SelectMany(x => x.Sensors).Concat(hardware.Sensors))
+            {
+                if (sensor.ValuesTimeWindow != TimeSpan.Zero)
+                    sensor.ValuesTimeWindow = TimeSpan.Zero;
+            }
+
+            return true;
+        }
+
+        /// <summary>Returns the use of a drive since the previous reading, and updates its sensors if it is time to.</summary>
+        private float ReadDrive(IHardware hardware)
+        {
+            bool isNew = !drives.TryGetValue(hardware, out Drive drive);
+            if (isNew)
+            {
+                drive = new Drive { NextUpdate = count };
+                drives.Add(hardware, drive);
+            }
+
+            DriveTimes times = readTimes(hardware);
+            float use = times?.UseSince(drive.Times) ?? float.NaN;
+
+            if (count >= drive.NextUpdate)
+            {
+                // The later updates of each drive are in different readings, so that they don't add up.
+                drive.IsReady = Update(hardware);
+                drive.NextUpdate = count + DriveInterval + (isNew ? drives.Count - 1 : 0);
+
+                // The update counts as activity of the drive, so leave it out.
+                times = readTimes(hardware);
+            }
+
+            drive.Times = times;
+            return use;
         }
 
         private void Run()
@@ -81,7 +139,6 @@ namespace PcGraph
             {
                 IsCpuEnabled = true,
                 IsGpuEnabled = true,
-                IsMemoryEnabled = true,
                 IsMotherboardEnabled = true,
                 IsStorageEnabled = true,
                 IsNetworkEnabled = true
@@ -92,6 +149,7 @@ namespace PcGraph
                 computer.Open();
 
                 string adapter = null;
+                bool isFirst = true;
                 Stopwatch clock = Stopwatch.StartNew();
                 long next = 0;
                 while (!stop.WaitOne((int)Math.Max(0, next - clock.ElapsedMilliseconds)))
@@ -101,7 +159,15 @@ namespace PcGraph
 
                     IList<IHardware> hardware = List(computer);
                     if (hardware != null)
-                        onRead(time, Read(hardware, adapter));
+                    {
+                        List<Reading> readings = Read(hardware, adapter, Native.ReadMemory());
+
+                        // Most devices have no values in the first reading. Wait for the second to show them all at once.
+                        if (!isFirst)
+                            onRead(time, readings);
+
+                        isFirst = false;
+                    }
 
                     // Drives can take over a second to answer when they are busy. Then read again right away.
                     next = Math.Max(next + Interval, clock.ElapsedMilliseconds);
@@ -142,6 +208,18 @@ namespace PcGraph
                 // A drive was plugged in or removed while the library was making the list.
                 return null;
             }
+        }
+
+        private sealed class Drive
+        {
+            /// <summary>The counters at the previous reading, or null.</summary>
+            public DriveTimes Times { get; set; }
+
+            /// <summary>Number of the reading that updates the sensors.</summary>
+            public int NextUpdate { get; set; }
+
+            /// <summary>False if the last update failed.</summary>
+            public bool IsReady { get; set; }
         }
     }
 }

@@ -44,7 +44,7 @@ If the driver is missing, the Medium and Full levels show an **Install PawnIO** 
 
 ## Good to know
 
-PcGraph reads the temperature of every drive once per second. This can keep hard drives from going to sleep while the app is open.
+PcGraph reads the temperature of each drive once per minute, because some drives are slow to answer. This can still keep hard drives from going to sleep while the app is open.
 
 ## Build
 

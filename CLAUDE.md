@@ -30,8 +30,9 @@ Pushing a tag such as `v1.0.0` runs `.github/workflows/release.yml`, which runs 
 
 Data flows one way: `Reader` → `Rules` → `MainForm.Post` → `History` → `Graph`.
 
-- **`Reader`** owns the LibreHardwareMonitor `Computer`. Open, Update and Close all happen on its one background thread. It discards the first reading of each device, because drives report a false activity near 100%.
-- **`Rules`** is the sensor table: which sensor goes on which `Card`, at which `Level`, with which label and preferred color. To add or change a sensor, start here. It turns library hardware into `Reading`s. Everything after it is independent of the library.
+- **`Reader`** owns the LibreHardwareMonitor `Computer`. Open, Update and Close all happen on its one background thread. It discards the first reading of each device, because some values are about the time since the previous one. It updates each drive only once per 60 readings, on different seconds, because the library reads the drive's health each time and that can take over a second.
+- **`Native`** reads RAM and drive use from Windows. The library's memory part takes over 2 seconds to open, so keep `IsMemoryEnabled` off.
+- **`Rules`** is the sensor table: which sensor goes on which `Card`, at which `Level`, with which label and preferred color. To add or change a sensor, start here. It turns library hardware, and the values from `Native`, into `Reading`s. Everything after it is independent of the library.
 - **`MainForm.Post`** moves each reading to the UI thread. `History`, `Graph` and `MainForm` are only used there, so there are no locks.
 - **`History`** keeps the last 60 minutes of every line in a ring of rows, matched by `Reading.Key`. `Fill` turns a line into points, with averages and peaks for long time ranges. It also gives each line its color slot, unique within the card.
 - **`Graph`** is one card: it paints the title and values itself, and hosts an OxyPlot `PlotView` below.
