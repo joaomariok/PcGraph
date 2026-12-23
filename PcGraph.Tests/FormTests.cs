@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -92,6 +93,32 @@ namespace PcGraph.Tests
                         Axis axis = TimeAxis(graph);
                         Assert.AreEqual(form.History.Last, axis.Maximum);
                         Assert.AreEqual(minutes * 60, axis.Maximum - axis.Minimum);
+                    }
+                }
+            }
+        }
+
+        [STATestMethod]
+        public void TimeLabelsFitAtTheRightEdge()
+        {
+            using (MainForm form = Open())
+            using (Graphics graphics = form.CreateGraphics())
+            using (var context = new GraphicsRenderContext(graphics))
+            {
+                form.Show();
+                Pick(form, "Full");
+                Add(form, 3);
+                foreach (int minutes in Settings.Times)
+                {
+                    Pick(form, minutes + " min");
+                    foreach (Graph graph in form.VisibleGraphs)
+                    {
+                        All(graph).Single().Refresh();
+                        Axis axis = TimeAxis(graph);
+                        double width = context.MeasureText(axis.FormatValue(axis.Maximum), graph.Model.DefaultFont, graph.Model.DefaultFontSize, OxyPlot.FontWeights.Normal).Width;
+
+                        // The labels are centered on their time.
+                        Assert.IsLessThanOrEqualTo(graph.Model.Width, graph.Model.PlotArea.Right + width / 2, minutes + " min, " + graph.Card.Name);
                     }
                 }
             }

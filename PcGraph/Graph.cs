@@ -266,6 +266,9 @@ namespace PcGraph
             y += valueFont.Height + Scale(2);
             plot.Bounds = new Rectangle(Scale(8), y, Math.Max(0, ClientSize.Width - Scale(16)), Math.Max(0, ClientSize.Height - y - Scale(5)));
 
+            // Half of a time label, so that the last one isn't cut off.
+            Model.Padding = new OxyThickness(0, 0, Scale(minutes == 1 ? 24 : 16), 0);
+
             // Fewer time labels if they don't fit.
             int parts = minutes == 5 || minutes == 10 ? 5 : 6;
             timeAxis.MajorStep = minutes * 60 / (plot.Width < Scale(minutes == 1 ? 480 : 320) ? parts / 2.0 : parts);
@@ -301,8 +304,7 @@ namespace PcGraph
                 using (Graphics graphics = CreateGraphics())
                     Model.DefaultFontSize = 12.0 * dpi / graphics.DpiY;
 
-                // Fixed side margins, so that the graphs line up.
-                Model.Padding = new OxyThickness(0, 0, Scale(12), 0);
+                // Fixed side margins, so that the graphs line up. See Arrange for the right one.
                 Model.PlotMargins = new OxyThickness(Scale(40), double.NaN, 0, double.NaN);
             }
 
