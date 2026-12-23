@@ -8,7 +8,7 @@
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Authors>joaomariok</Authors>
     <Copyright>Copyright (C) 2026 joaomariok</Copyright>
     <Description>Graphs of the most important hardware sensors</Description>
